@@ -31,7 +31,9 @@ abstract class NestJSBeanNotReferencedInspection(
                 val name = owner.nameIdentifier ?: return
                 if (beanService.isNestJsBeanReferenced(owner, project, beanType)) return
 
-                holder.registerProblem(name, NestJSBundle.message(messageKey))
+                val message = NestJSBundle.message(messageKey)
+                val fix = beanType.registrationProperty()?.let { NestJSRegisterInModuleQuickFix.create(owner, it) }
+                if (fix == null) holder.registerProblem(name, message) else holder.registerProblem(name, message, fix)
             }
         }
     }
