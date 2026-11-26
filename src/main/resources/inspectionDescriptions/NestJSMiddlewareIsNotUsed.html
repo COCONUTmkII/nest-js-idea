@@ -1,0 +1,21 @@
+<html>
+<body>
+
+<p>
+    Reports NestJS class middleware that is not applied in any module.
+</p>
+
+<p>
+    A class is treated as middleware if it implements <code>NestMiddleware</code>.
+    It is considered <b>applied</b> when referenced in <code>consumer.apply(...)</code> inside a module's
+    <code>configure</code> method.
+</p>
+
+<p>
+    The <b>Apply in module…</b> quick fix adds <code>consumer.apply(X).forRoutes('{*splat}')</code> to an existing
+    <code>configure</code> method, or creates <code>configure</code> and adds <code>implements NestModule</code>
+    when needed. <code>{*splat}</code> is the NestJS 11 / Express 5 named wildcard for all routes including the root.
+</p>
+
+</body>
+</html>

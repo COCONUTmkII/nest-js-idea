@@ -1,0 +1,24 @@
+<html>
+<body>
+
+<p>
+    Reports NestJS exception filters that are not applied anywhere in the application.
+</p>
+
+<p>
+    A class is treated as an exception filter if it implements <code>ExceptionFilter</code> or is decorated with
+    <code>@Catch()</code>. It is considered <b>applied</b> when referenced in <code>@UseFilters()</code>,
+    <code>APP_FILTER</code>, <code>app.useGlobalFilters()</code>, another class's <code>extends</code> clause,
+    or a constructor parameter.
+</p>
+
+<p>
+    Quick fixes:
+</p>
+<ul>
+    <li><b>Register globally</b> — add <code>{ provide: APP_FILTER, useClass: X }</code> to a root module</li>
+    <li><b>Apply to controller…</b> — add <code>@UseFilters(X)</code> to a controller</li>
+</ul>
+
+</body>
+</html>

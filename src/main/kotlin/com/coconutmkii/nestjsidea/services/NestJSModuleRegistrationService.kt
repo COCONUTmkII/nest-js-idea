@@ -4,7 +4,6 @@ import com.coconutmkii.nestjsidea.framework.model.NestJSBeanType
 import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
 import com.coconutmkii.nestjsidea.framework.model.NestJSRegistrationChoice
 import com.coconutmkii.nestjsidea.util.resolveLocalInitializer
-import com.intellij.lang.ecmascript6.psi.ES6ImportSpecifier
 import com.intellij.lang.javascript.psi.JSArrayLiteralExpression
 import com.intellij.lang.javascript.psi.JSCallExpression
 import com.intellij.lang.javascript.psi.JSExpression
@@ -12,15 +11,11 @@ import com.intellij.lang.javascript.psi.JSObjectLiteralExpression
 import com.intellij.lang.javascript.psi.JSReferenceExpression
 import com.intellij.lang.javascript.psi.ecma6.ES6Decorator
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
-import com.intellij.lang.javascript.psi.ecmal4.JSAttributeList
 import com.intellij.lang.javascript.psi.impl.JSChangeUtil
 import com.intellij.lang.javascript.psi.util.JSUtils
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VfsUtilCore
-import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiParserFacade
@@ -33,8 +28,14 @@ import com.intellij.psi.util.PsiTreeUtil.getStubChildrenOfTypeAsList
 class NestJSModuleRegistrationService(private val project: Project) {
 
     fun resolve(bean: TypeScriptClass, property: NestJSModuleProperty): NestJSRegistrationChoice {
-        val candidates = writableModules(bean, property)
+        val candidates = writableModules(bean, property) { true }
         return NestJSRegistrationChoice(candidates, preferred(bean, property, candidates))
+    }
+
+    fun resolveRootProviders(bean: TypeScriptClass): NestJSRegistrationChoice {
+        val moduleService = project.service<NestJSModuleService>()
+        val candidates = writableModules(bean, NestJSModuleProperty.PROVIDERS) { moduleService.isRootModule(it) }
+        return NestJSRegistrationChoice(candidates, preferred(bean, NestJSModuleProperty.PROVIDERS, candidates))
     }
 
     fun displayLabel(module: TypeScriptClass): String {
@@ -44,26 +45,51 @@ class NestJSModuleRegistrationService(private val project: Project) {
     }
 
     fun register(bean: TypeScriptClass, module: TypeScriptClass, property: NestJSModuleProperty) {
-        // Import insertion rewrites the module file and drops the element passed in.
-        val modulePointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(module)
-        val host = targetFile(module, property) ?: return
-        val localName = ensureImport(host, bean) ?: return
-        val freshModule = modulePointer.element ?: return
-        insertReference(freshModule, property, localName)
+        registerElement(bean, module, property, null)
     }
 
-    private fun writableModules(bean: TypeScriptClass, property: NestJSModuleProperty): List<TypeScriptClass> {
+    fun registerProviderObject(
+        bean: TypeScriptClass,
+        module: TypeScriptClass,
+        elementText: String,
+        alreadyPresent: (JSExpression) -> Boolean,
+    ) {
+        registerElement(bean, module, NestJSModuleProperty.PROVIDERS, elementText to alreadyPresent)
+    }
+
+    private fun registerElement(
+        bean: TypeScriptClass,
+        module: TypeScriptClass,
+        property: NestJSModuleProperty,
+        custom: Pair<String, (JSExpression) -> Boolean>?,
+    ) {
+        val modulePointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(module)
+        val host = targetFile(module, property) ?: return
+        val localName = project.service<NestJSImportService>().ensureImport(host, bean) ?: return
+        val freshModule = modulePointer.element ?: return
+        val text = custom?.first?.replace(BEAN_PLACEHOLDER, localName) ?: localName
+        val duplicate = custom?.second ?: { expression -> referenceName(expression) == localName }
+        insertReference(freshModule, property, text, duplicate)
+    }
+
+    private fun writableModules(
+        bean: TypeScriptClass,
+        property: NestJSModuleProperty,
+        extraFilter: (TypeScriptClass) -> Boolean,
+    ): List<TypeScriptClass> {
+        val importService = project.service<NestJSImportService>()
         val modules = project.service<NestJSModuleService>().findAllNestModules(project)
         return modules
             .asSequence()
             .filter { it.name != null && !isSelf(it, bean) }
-            .filter { canReference(it, bean) }
+            .filter { importService.canReference(it.containingFile, bean) }
             .filter { canWrite(it, property) }
+            .filter(extraFilter)
             .sortedWith(compareBy({ it.name }, { it.containingFile.virtualFile?.path ?: "" }))
             .toList()
     }
 
-    private fun preferred(
+    fun preferred(
         bean: TypeScriptClass,
         property: NestJSModuleProperty,
         candidates: List<TypeScriptClass>,
@@ -71,7 +97,8 @@ class NestJSModuleRegistrationService(private val project: Project) {
         if (candidates.isEmpty()) return null
         if (candidates.size == 1) return candidates.single()
 
-        val sameFile = candidates.filter { sameFile(it.containingFile, bean.containingFile) }
+        val importService = project.service<NestJSImportService>()
+        val sameFile = candidates.filter { importService.sameFile(it.containingFile, bean.containingFile) }
         if (sameFile.size == 1) return sameFile.single()
         if (sameFile.size > 1) return null
 
@@ -85,10 +112,6 @@ class NestJSModuleRegistrationService(private val project: Project) {
             if (roots.size == 1) return roots.single()
         }
         return null
-    }
-
-    private fun canReference(module: TypeScriptClass, bean: TypeScriptClass): Boolean {
-        return sameFile(module.containingFile, bean.containingFile) || isNamedExport(bean)
     }
 
     private fun canWrite(module: TypeScriptClass, property: NestJSModuleProperty): Boolean {
@@ -111,31 +134,35 @@ class NestJSModuleRegistrationService(private val project: Project) {
         return writableArray(propertyValue)?.containingFile
     }
 
-    private fun insertReference(module: TypeScriptClass, property: NestJSModuleProperty, localName: String) {
+    private fun insertReference(
+        module: TypeScriptClass,
+        property: NestJSModuleProperty,
+        elementText: String,
+        alreadyPresent: (JSExpression) -> Boolean,
+    ) {
         val pointers = SmartPointerManager.getInstance(project).let { manager ->
             dynamicWritableArrays(module, property).map { manager.createSmartPsiElementPointer(it) }
         }
         if (pointers.isNotEmpty()) {
-            // reformat after the first array drops the other elements, so each one is restored from its pointer.
             pointers.forEach { pointer ->
                 val array = pointer.element ?: return@forEach
-                appendToArray(array, localName)
+                appendToArray(array, elementText, alreadyPresent)
             }
             return
         }
         val literal = project.service<NestJSModuleService>().decoratorMetadataLiteral(module)
         if (literal == null) {
             val call = moduleDecorator(module)?.let(::decoratorCall) ?: return
-            addModuleObject(call, property.key, localName)
+            addModuleObject(call, property.key, elementText)
             return
         }
         val existing = literal.findProperty(property.key)
         if (existing == null) {
-            addProperty(literal, property.key, localName)
+            addProperty(literal, property.key, elementText)
             return
         }
         val array = writableArray(existing.value) ?: return
-        appendToArray(array, localName)
+        appendToArray(array, elementText, alreadyPresent)
     }
 
     private fun dynamicWritableArrays(
@@ -148,45 +175,10 @@ class NestJSModuleRegistrationService(private val project: Project) {
 
     private fun fileKey(file: PsiFile): String = file.virtualFile?.path ?: file.name
 
-    private fun ensureImport(host: PsiFile, bean: TypeScriptClass): String? {
-        val exportedName = bean.name ?: return null
-        if (sameFile(host, bean.containingFile)) return exportedName
-        existingLocalName(host, bean)?.let { return it }
-        val specifier = moduleSpecifier(host, bean.containingFile) ?: return null
-        insertNamedImport(host, exportedName, specifier)
-        return exportedName
-    }
-
-    private fun existingLocalName(file: PsiFile, bean: TypeScriptClass): String? =
-        PsiTreeUtil.findChildrenOfType(file, ES6ImportSpecifier::class.java).firstNotNullOfOrNull { specifier ->
-            if (!resolvesTo(specifier.resolve(), bean)) return@firstNotNullOfOrNull null
-            specifier.alias?.name ?: specifier.declaredName ?: specifier.referenceName
-        }
-
-    private fun insertNamedImport(host: PsiFile, exportedName: String, specifier: String) {
-        // JS PSI add() relocates import declarations, so the text is inserted directly.
-        val manager = PsiDocumentManager.getInstance(project)
-        val document = manager.getDocument(host)
-            ?: host.virtualFile?.let { FileDocumentManager.getInstance().getDocument(it) }
-            ?: return
-        manager.doPostponedOperationsAndUnblockDocument(document)
-        val lastImport = PsiTreeUtil.findChildrenOfType(host, ES6ImportSpecifier::class.java)
-            .mapNotNull { it.declaration }
-            .maxByOrNull { it.textRange.endOffset }
-        val line = "import { $exportedName } from '$specifier';"
-        if (lastImport == null) {
-            val suffix = if (document.text.startsWith("\n")) "" else "\n"
-            document.insertString(0, line + suffix)
-        } else {
-            document.insertString(lastImport.textRange.endOffset, "\n$line")
-        }
-        manager.commitDocument(document)
-    }
-
-    private fun addModuleObject(call: JSCallExpression, key: String, name: String) {
+    private fun addModuleObject(call: JSCallExpression, key: String, elementText: String) {
         val arguments = call.argumentList ?: return
         val literal = JSChangeUtil.createExpressionPsiWithContext(
-            "{ $key: [$name] }",
+            "{ $key: [$elementText] }",
             arguments,
             JSObjectLiteralExpression::class.java,
         ) ?: return
@@ -194,8 +186,8 @@ class NestJSModuleRegistrationService(private val project: Project) {
         reformat(call)
     }
 
-    private fun addProperty(literal: JSObjectLiteralExpression, key: String, name: String) {
-        val property = JSChangeUtil.createObjectLiteralPropertyFromText("$key: [$name]", literal) ?: return
+    private fun addProperty(literal: JSObjectLiteralExpression, key: String, elementText: String) {
+        val property = JSChangeUtil.createObjectLiteralPropertyFromText("$key: [$elementText]", literal) ?: return
         val properties = literal.properties
         if (properties.isEmpty()) {
             literal.addBefore(property, literal.lastChild)
@@ -211,12 +203,16 @@ class NestJSModuleRegistrationService(private val project: Project) {
         reformat(literal)
     }
 
-    private fun appendToArray(array: JSArrayLiteralExpression, name: String) {
-        if (array.expressions.any { referenceName(it) == name }) return
+    private fun appendToArray(
+        array: JSArrayLiteralExpression,
+        elementText: String,
+        alreadyPresent: (JSExpression) -> Boolean,
+    ) {
+        if (array.expressions.any(alreadyPresent)) return
         val element = JSChangeUtil.createExpressionPsiWithContext(
-            name,
+            elementText,
             array,
-            JSReferenceExpression::class.java,
+            JSExpression::class.java,
         ) ?: return
         val expressions = array.expressions
         if (expressions.isEmpty()) {
@@ -241,43 +237,14 @@ class NestJSModuleRegistrationService(private val project: Project) {
             .filterIsInstance<JSCallExpression>()
             .firstOrNull()
 
-    private fun moduleSpecifier(from: PsiFile, to: PsiFile): String? {
-        val fromDir = from.virtualFile?.parent ?: return null
-        val toFile = to.virtualFile ?: return null
-        val relative = VfsUtilCore.findRelativePath(fromDir, toFile, '/') ?: return null
-        val withoutExtension = relative.removeSuffix(".ts").removeSuffix(".tsx").removeSuffix(".js")
-        return if (withoutExtension.startsWith(".")) withoutExtension else "./$withoutExtension"
-    }
-
     private fun isSiblingModuleFile(module: TypeScriptClass, bean: TypeScriptClass): Boolean {
         val moduleFile = module.containingFile.virtualFile ?: return false
         val beanDir = bean.containingFile.virtualFile?.parent ?: return false
         return moduleFile.parent == beanDir && moduleFile.name.endsWith(".module.ts")
     }
 
-    private fun isNamedExport(clazz: TypeScriptClass): Boolean {
-        val list = clazz.attributeList ?: return false
-        if (!list.hasModifier(JSAttributeList.ModifierType.EXPORT)) return false
-        val exportKeyword = list.findModifierElement(JSAttributeList.ModifierType.EXPORT) ?: return false
-        return PsiTreeUtil.skipWhitespacesAndCommentsForward(exportKeyword)?.text != "default"
-    }
-
     private fun isSelf(module: TypeScriptClass, bean: TypeScriptClass): Boolean =
         module.manager.areElementsEquivalent(module, bean)
-
-    private fun sameFile(left: PsiFile, right: PsiFile): Boolean {
-        val leftFile = left.virtualFile
-        val rightFile = right.virtualFile
-        return leftFile != null && leftFile == rightFile
-    }
-
-    private fun resolvesTo(resolved: PsiElement?, bean: TypeScriptClass): Boolean {
-        val clazz = when (resolved) {
-            is TypeScriptClass -> resolved
-            else -> resolved?.let { PsiTreeUtil.getParentOfType(it, TypeScriptClass::class.java) }
-        } ?: return false
-        return bean.manager.areElementsEquivalent(clazz, bean)
-    }
 
     private fun referenceName(expression: JSExpression): String? =
         (JSUtils.unparenthesize(expression) as? JSReferenceExpression)?.referenceName
@@ -294,5 +261,9 @@ class NestJSModuleRegistrationService(private val project: Project) {
 
     private fun reformat(element: PsiElement) {
         CodeStyleManager.getInstance(project).reformat(element)
+    }
+
+    companion object {
+        const val BEAN_PLACEHOLDER = "\${bean}"
     }
 }

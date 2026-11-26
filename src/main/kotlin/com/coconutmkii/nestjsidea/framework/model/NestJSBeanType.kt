@@ -7,7 +7,5 @@ enum class NestJSBeanType(
     MODULE("Module", NestJSModuleProperty.IMPORTS),
     CONTROLLER("Controller", NestJSModuleProperty.CONTROLLERS),
     INJECTABLE("Injectable", NestJSModuleProperty.PROVIDERS),
-    GUARD("Guard"),
-    PIPE("Pipe"),
     RESOLVER("Resolver"),
 }

@@ -4,6 +4,7 @@ import com.coconutmkii.nestjsidea.NestJSBundle
 import com.coconutmkii.nestjsidea.NestJSIcons.moduleIcon
 import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
 import com.coconutmkii.nestjsidea.services.NestJSModuleRegistrationService
+import com.coconutmkii.nestjsidea.util.previewTypeScriptClassPair
 import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
 import com.intellij.codeInsight.navigation.PsiTargetNavigator
 import com.intellij.codeInspection.LocalQuickFix
@@ -16,7 +17,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.platform.backend.presentation.TargetPresentation
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
-import com.intellij.psi.util.PsiTreeUtil
 
 class NestJSRegisterInModuleQuickFix(
     private val beanPointer: SmartPsiElementPointer<TypeScriptClass>,
@@ -60,11 +60,7 @@ class NestJSRegisterInModuleQuickFix(
     }
 
     override fun generatePreview(project: Project, previewDescriptor: ProblemDescriptor): IntentionPreviewInfo {
-        val moduleName = targetName ?: return IntentionPreviewInfo.EMPTY
-        val previewBean = PsiTreeUtil.getParentOfType(previewDescriptor.psiElement, TypeScriptClass::class.java)
-            ?: return IntentionPreviewInfo.EMPTY
-        val previewModule = PsiTreeUtil.findChildrenOfType(previewBean.containingFile, TypeScriptClass::class.java)
-            .firstOrNull { it.name == moduleName }
+        val (previewBean, previewModule) = previewTypeScriptClassPair(previewDescriptor.psiElement, targetName)
             ?: return IntentionPreviewInfo.EMPTY
         project.service<NestJSModuleRegistrationService>().register(previewBean, previewModule, property)
         return IntentionPreviewInfo.DIFF

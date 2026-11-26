@@ -62,11 +62,8 @@ export class UsersModule {}
 </p>
 
 <p>
-    <b>Note:</b> guards, pipes, interceptors, filters and middleware are also marked with <code>@Injectable</code>
-    but are usually applied with <code>@UseGuards()</code>, <code>@UsePipes()</code>,
-    <code>@UseInterceptors()</code>, <code>@UseFilters()</code> or <code>MiddlewareConsumer.apply()</code>
-    instead of being added to <code>providers</code>. Such classes are reported as well; suppress the warning
-    for them if they are not meant to be injected.
+    Guards, pipes, interceptors, exception filters and middleware are handled by the dedicated NestJS enhancer
+    inspections instead of this one, even when they are also marked with <code>@Injectable</code>.
 </p>
 
 </body>

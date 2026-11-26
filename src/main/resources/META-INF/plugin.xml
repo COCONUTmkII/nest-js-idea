@@ -45,6 +45,30 @@
                          implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSInjectableIsNotProvidedInspection"
                          level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
                          key="nestjs.inspection.injectable.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSGuardIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.guard.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSPipeIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.pipe.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSInterceptorIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.interceptor.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSExceptionFilterIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.filter.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSMiddlewareIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.middleware.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSEnhancerMissingInjectableInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.enhancer.missing.injectable"/>
         <fileBasedIndex implementation="com.coconutmkii.nestjsidea.index.NestJSDecoratorIndex"/>
         <fileBasedIndex implementation="com.coconutmkii.nestjsidea.index.NestJSRootModuleIndex"/>
     </extensions>

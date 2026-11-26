@@ -1,0 +1,24 @@
+<html>
+<body>
+
+<p>
+    Reports NestJS pipes that are not applied anywhere in the application.
+</p>
+
+<p>
+    A class is treated as a pipe if it implements <code>PipeTransform</code> (including with type arguments).
+    It is considered <b>applied</b> when referenced in <code>@UsePipes()</code>, parameter decorators such as
+    <code>@Param('id', ParseIntPipe)</code>, <code>APP_PIPE</code>, <code>app.useGlobalPipes()</code>,
+    another class's <code>extends</code> clause, or a constructor parameter.
+</p>
+
+<p>
+    Quick fixes:
+</p>
+<ul>
+    <li><b>Register globally</b> — add <code>{ provide: APP_PIPE, useClass: X }</code> to a root module</li>
+    <li><b>Apply to controller…</b> — add <code>@UsePipes(X)</code> to a controller (or append to an existing one)</li>
+</ul>
+
+</body>
+</html>

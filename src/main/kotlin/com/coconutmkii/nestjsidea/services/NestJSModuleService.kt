@@ -56,12 +56,24 @@ class NestJSModuleService {
             modulesCacheKey,
             {
                 CachedValueProvider.Result.create(
-                    findAllNestModulesInternal(project),
+                    findClassesWithDecorator(project, NestJSBeanType.MODULE.normalizedName),
                     PsiModificationTracker.MODIFICATION_COUNT
                 )
             },
             false
         )
+
+    fun findClassesWithDecorator(project: Project, decoratorName: String): List<TypeScriptClass> {
+        val scope = GlobalSearchScope.projectScope(project)
+        val psiManager = PsiManager.getInstance(project)
+        val files = FileBasedIndex.getInstance()
+            .getContainingFiles(NestJSDecoratorIndex.KEY, decoratorName, scope)
+
+        return files.flatMap { vf ->
+            val psiFile = psiManager.findFile(vf) ?: return@flatMap emptyList()
+            classesWithDecorator(psiFile, decoratorName)
+        }
+    }
 
     fun isModuleImported(
         module: TypeScriptClass,
@@ -111,44 +123,18 @@ class NestJSModuleService {
         val targetName = targetModule.name ?: return false
 
         return isRootModule(targetModule) || allModules.any { module ->
-
-            // don't self-check
             if (module.manager.areElementsEquivalent(module, targetModule)) {
                 return@any false
             }
-
-            isModuleImported(
-                module,
-                targetName
-            )
+            isModuleImported(module, targetName)
         }
     }
 
-
-    private fun findAllNestModulesInternal(
-        project: Project
-    ): List<TypeScriptClass> {
-        val scope = GlobalSearchScope.projectScope(project)
-        val psiManager = PsiManager.getInstance(project)
-
-        val files = FileBasedIndex.getInstance()
-            .getContainingFiles(NestJSDecoratorIndex.KEY, NestJSBeanType.MODULE.normalizedName, scope)
-
-        return files.flatMap { vf ->
-            val psiFile = psiManager.findFile(vf) ?: return@flatMap emptyList()
-            nestModulesIn(psiFile)
-        }
+    private fun classesWithDecorator(psiFile: PsiFile, decoratorName: String): List<TypeScriptClass> {
+        val decoratorService = psiFile.project.service<NestJSDecoratorService>()
+        return PsiTreeUtil.findChildrenOfType(psiFile, TypeScriptClass::class.java)
+            .filter { decoratorService.findNestDecorator(it, decoratorName) != null }
     }
-
-    private fun nestModulesIn(psiFile: PsiFile): List<TypeScriptClass> =
-        CachedValuesManager.getCachedValue(psiFile) {
-            val decoratorService = psiFile.project.service<NestJSDecoratorService>()
-            CachedValueProvider.Result.create(
-                PsiTreeUtil.findChildrenOfType(psiFile, TypeScriptClass::class.java)
-                    .filter { decoratorService.findNestDecorator(it, NestJSBeanType.MODULE.normalizedName) != null },
-                psiFile
-            )
-        }
 
     private fun metadataOf(literal: JSObjectLiteralExpression): NestJsModuleMetadata = NestJsModuleMetadata(
         controllers = resolve(literal, NestJSModuleProperty.CONTROLLERS),

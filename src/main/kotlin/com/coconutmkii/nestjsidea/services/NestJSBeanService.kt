@@ -41,14 +41,12 @@ class NestJSBeanService {
                     .isControllerUsedAnywhere(clazz, allModules)
             }
             NestJSBeanType.INJECTABLE -> {
+                val enhancerService = project.service<NestJSEnhancerService>()
+                if (enhancerService.kindOf(clazz) != null || enhancerService.isBound(clazz)) {
+                    return true
+                }
                 project.service<NestJSInjectableService>()
                     .isInjectedAnywhere(clazz, allModules)
-            }
-            NestJSBeanType.GUARD -> {
-                true
-            }
-            NestJSBeanType.PIPE -> {
-                true
             }
             NestJSBeanType.RESOLVER -> {
                 true
@@ -141,12 +139,6 @@ class NestJSBeanService {
                     targetName in moduleService.buildModuleMetadata(module).providers
                 }
             }
-            NestJSBeanType.GUARD -> {
-                emptyList()
-            }
-            NestJSBeanType.PIPE -> {
-                emptyList()
-            }
             NestJSBeanType.MODULE -> {
                 allModules.filter { module ->
                     targetName in moduleService.buildModuleMetadata(module).imports
@@ -156,6 +148,5 @@ class NestJSBeanService {
                 emptyList()
             }
         }
-        
     }
 }
