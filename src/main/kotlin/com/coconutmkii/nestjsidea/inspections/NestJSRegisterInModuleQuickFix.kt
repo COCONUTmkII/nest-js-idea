@@ -1,21 +1,24 @@
 package com.coconutmkii.nestjsidea.inspections
 
 import com.coconutmkii.nestjsidea.NestJSBundle
+import com.coconutmkii.nestjsidea.NestJSIcons.moduleIcon
 import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
+import com.coconutmkii.nestjsidea.services.NestJSModuleRegistrationService
 import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
+import com.intellij.codeInsight.navigation.PsiTargetNavigator
 import com.intellij.codeInspection.LocalQuickFix
 import com.intellij.codeInspection.ProblemDescriptor
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.platform.backend.presentation.TargetPresentation
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.util.PsiTreeUtil
-import com.intellij.ui.SimpleListCellRenderer
 
-internal class NestJSRegisterInModuleQuickFix(
+class NestJSRegisterInModuleQuickFix(
     private val beanPointer: SmartPsiElementPointer<TypeScriptClass>,
     private val property: NestJSModuleProperty,
     private val targetPointer: SmartPsiElementPointer<TypeScriptClass>?,
@@ -37,19 +40,20 @@ internal class NestJSRegisterInModuleQuickFix(
     override fun availableInBatchMode(): Boolean = targetPointer != null
 
     override fun applyFix(project: Project, descriptor: ProblemDescriptor) {
+        val registrationService = project.service<NestJSModuleRegistrationService>()
         val target = targetPointer?.element
         if (target != null) {
             val bean = beanPointer.element ?: return
-            NestJSModuleRegistration.register(bean, target, property)
+            registrationService.register(bean, target, property)
             return
         }
         val bean = beanPointer.element ?: return
-        val candidates = NestJSModuleRegistration.resolve(bean, property).candidates
+        val candidates = registrationService.resolve(bean, property).candidates
         when (candidates.size) {
             0 -> return
             1 -> WriteCommandAction.runWriteCommandAction(project) {
                 val freshBean = beanPointer.element ?: return@runWriteCommandAction
-                NestJSModuleRegistration.register(freshBean, candidates.single(), property)
+                registrationService.register(freshBean, candidates.single(), property)
             }
             else -> showChooser(project, candidates)
         }
@@ -62,24 +66,27 @@ internal class NestJSRegisterInModuleQuickFix(
         val previewModule = PsiTreeUtil.findChildrenOfType(previewBean.containingFile, TypeScriptClass::class.java)
             .firstOrNull { it.name == moduleName }
             ?: return IntentionPreviewInfo.EMPTY
-        NestJSModuleRegistration.register(previewBean, previewModule, property)
+        project.service<NestJSModuleRegistrationService>().register(previewBean, previewModule, property)
         return IntentionPreviewInfo.DIFF
     }
 
     private fun showChooser(project: Project, candidates: List<TypeScriptClass>) {
-        val popup = JBPopupFactory.getInstance()
-            .createPopupChooserBuilder(candidates)
-            .setTitle(NestJSBundle.message(FAMILY_KEY))
-            .setRenderer(SimpleListCellRenderer.create("") { NestJSModuleRegistration.displayLabel(it) })
-            .setItemChosenCallback { chosen ->
-                if (!chosen.isValid) return@setItemChosenCallback
+        val registrationService = project.service<NestJSModuleRegistrationService>()
+        val popup = PsiTargetNavigator(candidates)
+            .presentationProvider { element ->
+                TargetPresentation.builder(registrationService.displayLabel(element))
+                    .icon(moduleIcon)
+                    .presentation()
+            }
+            .createPopup(project, NestJSBundle.message(FAMILY_KEY)) { chosen ->
+                if (!chosen.isValid) return@createPopup true
                 WriteCommandAction.runWriteCommandAction(project) {
                     val freshBean = beanPointer.element ?: return@runWriteCommandAction
                     if (!chosen.isValid) return@runWriteCommandAction
-                    NestJSModuleRegistration.register(freshBean, chosen, property)
+                    registrationService.register(freshBean, chosen, property)
                 }
+                true
             }
-            .createPopup()
         val editor = FileEditorManager.getInstance(project).selectedTextEditor
         if (editor != null) popup.showInBestPositionFor(editor) else popup.showCenteredInCurrentWindow(project)
     }
@@ -89,7 +96,7 @@ internal class NestJSRegisterInModuleQuickFix(
         private const val ADD_KEY = "nestjs.quickfix.add.to.module"
 
         fun create(bean: TypeScriptClass, property: NestJSModuleProperty): NestJSRegisterInModuleQuickFix? {
-            val choice = NestJSModuleRegistration.resolve(bean, property)
+            val choice = bean.project.service<NestJSModuleRegistrationService>().resolve(bean, property)
             if (choice.candidates.isEmpty()) return null
             val beanName = bean.name ?: return null
             val preferred = choice.preferred

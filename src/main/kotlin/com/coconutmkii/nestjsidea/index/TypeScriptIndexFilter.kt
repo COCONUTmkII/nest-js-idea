@@ -11,5 +11,5 @@ import com.intellij.util.indexing.FileBasedIndex
  * That field is a Java `static` on 2024.x and disappears from bytecode when the class
  * becomes a Kotlin `object` in 2025.1+, which Plugin Verifier reports as NoSuchFieldError.
  */
-internal fun typescriptInputFilter(): FileBasedIndex.InputFilter =
+fun typescriptInputFilter(): FileBasedIndex.InputFilter =
     DefaultFileTypeSpecificInputFilter(FileTypeManager.getInstance().getFileTypeByExtension("ts"))

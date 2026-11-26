@@ -23,12 +23,14 @@ class NestJSRegisterInModuleQuickFixTest : NestJSInspectionsTestBase() {
         myFixture.configureByFile("inspections/quickfix/sameFile.ts")
         launch(addTo("MyController", "AppModule"))
         myFixture.checkResultByFile("inspections/quickfix/sameFile.after.ts")
+        assertNotReported("MyController")
     }
 
     fun testAddsInjectableInSameFile() {
         myFixture.configureByFile("inspections/quickfix/sameFileService.ts")
         launch(addTo("MyService", "AppModule"))
         myFixture.checkResultByFile("inspections/quickfix/sameFileService.after.ts")
+        assertNotReported("MyService")
     }
 
     fun testAddsControllerToSiblingModule() {
@@ -48,6 +50,48 @@ class NestJSRegisterInModuleQuickFixTest : NestJSInspectionsTestBase() {
         assertEmpty(nestFixNames())
     }
 
+    fun testAddsControllerToDynamicModule() {
+        myFixture.configureByFile("inspections/quickfix/dynamicControllers.ts")
+        launch(addTo("TestController", "SessionModule"))
+        myFixture.checkResultByFile("inspections/quickfix/dynamicControllers.after.ts")
+        assertNotReported("TestController")
+    }
+
+    fun testAddsProviderToDynamicVariable() {
+        myFixture.configureByFile("inspections/quickfix/dynamicProviders.ts")
+        launch(addTo("ExtraService", "SessionModule"))
+        myFixture.checkResultByFile("inspections/quickfix/dynamicProviders.after.ts")
+        assertNotReported("ExtraService")
+    }
+
+    fun testAddsControllerToDynamicModuleReturnedThroughVariable() {
+        myFixture.configureByFile("inspections/quickfix/dynamicReturnVariable.ts")
+        launch(addTo("TestController", "SessionModule"))
+        myFixture.checkResultByFile("inspections/quickfix/dynamicReturnVariable.after.ts")
+        assertNotReported("TestController")
+    }
+
+    fun testSkipsDynamicReturnWithoutProperty() {
+        myFixture.configureByFile("inspections/quickfix/dynamicForFeature.ts")
+        launch(addTo("TestController", "SessionModule"))
+        myFixture.checkResultByFile("inspections/quickfix/dynamicForFeature.after.ts")
+        assertNotReported("TestController")
+    }
+
+    fun testFallsBackToDecoratorWhenDynamicHasNoProperty() {
+        myFixture.configureByFile("inspections/quickfix/dynamicFallback.ts")
+        launch(addTo("TestController", "SessionModule"))
+        myFixture.checkResultByFile("inspections/quickfix/dynamicFallback.after.ts")
+        assertNotReported("TestController")
+    }
+
+    fun testAddsToDynamicArrayWhenDecoratorIsUnwritable() {
+        myFixture.configureByFile("inspections/quickfix/dynamicUnwritable.ts")
+        launch(addTo("TestController", "TestModule"))
+        myFixture.checkResultByFile("inspections/quickfix/dynamicUnwritable.after.ts")
+        assertNotReported("TestController")
+    }
+
     fun testChooserWhenSeveralModules() {
         configureProjectFile("inspections/quickfix/ambiguous", "c/my.controller.ts", "MyController")
         assertEquals(listOf(NestJSBundle.message("nestjs.quickfix.register.in.module")), nestFixNames())
@@ -55,6 +99,16 @@ class NestJSRegisterInModuleQuickFixTest : NestJSInspectionsTestBase() {
 
     private fun launch(name: String) {
         myFixture.launchAction(myFixture.findSingleIntention(name))
+    }
+
+    private fun assertNotReported(bean: String) {
+        val messages = setOf(
+            NestJSBundle.message("nestjs.inspection.controller.is.not.provided"),
+            NestJSBundle.message("nestjs.inspection.injectable.is.not.used"),
+            NestJSBundle.message("nestjs.inspection.module.is.not.used"),
+        )
+        val reported = myFixture.doHighlighting().filter { it.description in messages && it.text == bean }
+        assertEmpty("$bean is still reported after the fix", reported)
     }
 
     private fun addTo(bean: String, module: String): String =

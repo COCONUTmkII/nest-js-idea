@@ -6,6 +6,7 @@ import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
 import com.coconutmkii.nestjsidea.framework.model.NestJsModuleMetadata
 import com.coconutmkii.nestjsidea.index.NestJSDecoratorIndex
 import com.coconutmkii.nestjsidea.index.NestJSRootModuleIndex
+import com.coconutmkii.nestjsidea.util.resolveLocalInitializer
 import com.intellij.lang.javascript.psi.JSObjectLiteralExpression
 import com.intellij.lang.javascript.psi.JSReturnStatement
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
@@ -69,11 +70,39 @@ class NestJSModuleService {
 
     fun buildModuleMetadata(module: TypeScriptClass): NestJsModuleMetadata =
         CachedValuesManager.getCachedValue(module) {
+            val literals = listOfNotNull(decoratorMetadataLiteral(module)) + dynamicMetadataLiterals(module)
             CachedValueProvider.Result.create(
-                extractModuleMetadata(module).merge(extractDynamicModuleMetadata(module)),
-                module.containingFile, PsiModificationTracker.MODIFICATION_COUNT
+                literals.fold(NestJsModuleMetadata.EMPTY) { metadata, literal -> metadata.merge(metadataOf(literal)) },
+                PsiModificationTracker.MODIFICATION_COUNT
             )
         }
+
+    /** The `{...}` passed to `@Module(...)`, or `null` for `@Module()` / a non-literal argument. */
+    fun decoratorMetadataLiteral(module: TypeScriptClass): JSObjectLiteralExpression? {
+        val decoratorService = module.project.service<NestJSDecoratorService>()
+        val decorator = decoratorService.findNestDecorator(module, NestJSBeanType.MODULE.normalizedName) ?: return null
+        return decoratorService.getObjectLiteralInitializer(decorator)
+    }
+
+    /**
+     * `DynamicModule` objects returned from the module's own methods, e.g. `forRoot()`, either inline or through a
+     * local variable (`return result`). Only literals in the module's file are returned, since they are edited in place.
+     */
+    fun dynamicMetadataLiterals(module: TypeScriptClass): List<JSObjectLiteralExpression> {
+        val moduleFile = module.containingFile.virtualFile
+        return PsiTreeUtil.findChildrenOfType(module, TypeScriptFunction::class.java)
+            .asSequence()
+            .filter { function ->
+                val owner = PsiTreeUtil.getParentOfType(function, TypeScriptClass::class.java)
+                owner != null && module.manager.areElementsEquivalent(owner, module)
+            }
+            .flatMap { function -> PsiTreeUtil.findChildrenOfType(function, JSReturnStatement::class.java).asSequence() }
+            .mapNotNull { statement -> statement.expression?.resolveLocalInitializer() as? JSObjectLiteralExpression }
+            .filter { it.findProperty(DYNAMIC_MODULE_DISCRIMINATOR) != null }
+            .filter { moduleFile != null && it.containingFile.virtualFile == moduleFile }
+            .distinct()
+            .toList()
+    }
 
     fun isModuleUsedAnywhere(
         targetModule: TypeScriptClass,
@@ -84,7 +113,7 @@ class NestJSModuleService {
         return isRootModule(targetModule) || allModules.any { module ->
 
             // don't self-check
-            if (module == targetModule) {
+            if (module.manager.areElementsEquivalent(module, targetModule)) {
                 return@any false
             }
 
@@ -95,68 +124,6 @@ class NestJSModuleService {
         }
     }
 
-
-    fun extractDynamicModuleMetadata(
-        module: TypeScriptClass
-    ): NestJsModuleMetadata {
-        val controllers = mutableSetOf<String>()
-        val providers = mutableSetOf<String>()
-        val imports = mutableSetOf<String>()
-        val exports = mutableSetOf<String>()
-
-        val functions =
-            PsiTreeUtil.findChildrenOfType(
-                module,
-                TypeScriptFunction::class.java
-            )
-
-        for (function in functions) {
-
-            val returnStatements =
-                PsiTreeUtil.findChildrenOfType(
-                    function,
-                    JSReturnStatement::class.java
-                )
-
-            for (statement in returnStatements) {
-                val obj = statement.expression as? JSObjectLiteralExpression
-                        ?: continue
-
-                // DynamicModule objects always contain "module"
-                if (obj.findProperty(DYNAMIC_MODULE_DISCRIMINATOR) == null) {
-                    continue
-                }
-
-                controllers += resolve(obj, NestJSModuleProperty.CONTROLLERS.key)
-                providers += resolve(obj, NestJSModuleProperty.PROVIDERS.key)
-                imports += resolve(obj, NestJSModuleProperty.IMPORTS.key)
-                exports += resolve(obj, NestJSModuleProperty.EXPORTS.key)
-            }
-        }
-
-        return NestJsModuleMetadata(
-            controllers = controllers,
-            providers = providers,
-            exports = exports,
-            imports = imports
-        )
-    }
-
-    fun extractModuleMetadata(module: TypeScriptClass): NestJsModuleMetadata {
-        val decoratorService = module.project.service<NestJSDecoratorService>()
-        val decorator = decoratorService.findNestDecorator(module, NestJSBeanType.MODULE.normalizedName)
-            ?: return NestJsModuleMetadata.EMPTY
-
-        val obj = decoratorService.getObjectLiteralInitializer(decorator)
-            ?: return NestJsModuleMetadata.EMPTY
-
-        return NestJsModuleMetadata(
-            controllers = resolve(obj, NestJSModuleProperty.CONTROLLERS.key),
-            providers = resolve(obj, NestJSModuleProperty.PROVIDERS.key),
-            imports = resolve(obj, NestJSModuleProperty.IMPORTS.key),
-            exports = resolve(obj, NestJSModuleProperty.EXPORTS.key)
-        )
-    }
 
     private fun findAllNestModulesInternal(
         project: Project
@@ -183,17 +150,15 @@ class NestJSModuleService {
             )
         }
 
-    private fun resolve(
-        obj: JSObjectLiteralExpression,
-        key: String
-    ): Set<String> {
+    private fun metadataOf(literal: JSObjectLiteralExpression): NestJsModuleMetadata = NestJsModuleMetadata(
+        controllers = resolve(literal, NestJSModuleProperty.CONTROLLERS),
+        providers = resolve(literal, NestJSModuleProperty.PROVIDERS),
+        imports = resolve(literal, NestJSModuleProperty.IMPORTS),
+        exports = resolve(literal, NestJSModuleProperty.EXPORTS),
+    )
 
-        val expr = obj.findProperty(key)
-            ?.initializer
-            ?: return emptySet()
-
-        return obj.project.service<NestJSBeanService>().resolveArrayElements(expr)
+    private fun resolve(literal: JSObjectLiteralExpression, property: NestJSModuleProperty): Set<String> {
+        val value = literal.findProperty(property.key)?.value ?: return emptySet()
+        return literal.project.service<NestJSBeanService>().resolveArrayElements(value)
     }
-
-
 }

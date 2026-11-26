@@ -1,23 +1,24 @@
-package com.coconutmkii.nestjsidea.inspections
+package com.coconutmkii.nestjsidea.services
 
 import com.coconutmkii.nestjsidea.framework.model.NestJSBeanType
 import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
-import com.coconutmkii.nestjsidea.services.NestJSDecoratorService
-import com.coconutmkii.nestjsidea.services.NestJSModuleService
+import com.coconutmkii.nestjsidea.framework.model.NestJSRegistrationChoice
+import com.coconutmkii.nestjsidea.util.resolveLocalInitializer
 import com.intellij.lang.ecmascript6.psi.ES6ImportSpecifier
 import com.intellij.lang.javascript.psi.JSArrayLiteralExpression
 import com.intellij.lang.javascript.psi.JSCallExpression
 import com.intellij.lang.javascript.psi.JSExpression
 import com.intellij.lang.javascript.psi.JSObjectLiteralExpression
 import com.intellij.lang.javascript.psi.JSReferenceExpression
-import com.intellij.lang.javascript.psi.JSVariable
 import com.intellij.lang.javascript.psi.ecma6.ES6Decorator
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
 import com.intellij.lang.javascript.psi.ecmal4.JSAttributeList
 import com.intellij.lang.javascript.psi.impl.JSChangeUtil
 import com.intellij.lang.javascript.psi.util.JSUtils
+import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
@@ -28,19 +29,8 @@ import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.PsiTreeUtil.getStubChildrenOfTypeAsList
 
-internal data class NestJSRegistrationChoice(
-    val candidates: List<TypeScriptClass>,
-    val preferred: TypeScriptClass?,
-)
-
-internal fun NestJSBeanType.registrationProperty(): NestJSModuleProperty? = when (this) {
-    NestJSBeanType.CONTROLLER -> NestJSModuleProperty.CONTROLLERS
-    NestJSBeanType.INJECTABLE -> NestJSModuleProperty.PROVIDERS
-    NestJSBeanType.MODULE -> NestJSModuleProperty.IMPORTS
-    else -> null
-}
-
-internal object NestJSModuleRegistration {
+@Service(Service.Level.PROJECT)
+class NestJSModuleRegistrationService(private val project: Project) {
 
     fun resolve(bean: TypeScriptClass, property: NestJSModuleProperty): NestJSRegistrationChoice {
         val candidates = writableModules(bean, property)
@@ -55,7 +45,7 @@ internal object NestJSModuleRegistration {
 
     fun register(bean: TypeScriptClass, module: TypeScriptClass, property: NestJSModuleProperty) {
         // Import insertion rewrites the module file and drops the element passed in.
-        val modulePointer = SmartPointerManager.getInstance(module.project).createSmartPsiElementPointer(module)
+        val modulePointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(module)
         val host = targetFile(module, property) ?: return
         val localName = ensureImport(host, bean) ?: return
         val freshModule = modulePointer.element ?: return
@@ -63,7 +53,7 @@ internal object NestJSModuleRegistration {
     }
 
     private fun writableModules(bean: TypeScriptClass, property: NestJSModuleProperty): List<TypeScriptClass> {
-        val modules = bean.project.service<NestJSModuleService>().findAllNestModules(bean.project)
+        val modules = project.service<NestJSModuleService>().findAllNestModules(project)
         return modules
             .asSequence()
             .filter { it.name != null && !isSelf(it, bean) }
@@ -90,7 +80,7 @@ internal object NestJSModuleRegistration {
         if (sameDirectory.size > 1) return null
 
         if (property == NestJSModuleProperty.IMPORTS) {
-            val moduleService = bean.project.service<NestJSModuleService>()
+            val moduleService = project.service<NestJSModuleService>()
             val roots = candidates.filter { moduleService.isRootModule(it) }
             if (roots.size == 1) return roots.single()
         }
@@ -98,31 +88,44 @@ internal object NestJSModuleRegistration {
     }
 
     private fun canReference(module: TypeScriptClass, bean: TypeScriptClass): Boolean {
-        if (sameFile(module.containingFile, bean.containingFile)) return true
-        return isNamedExport(bean)
+        return sameFile(module.containingFile, bean.containingFile) || isNamedExport(bean)
     }
 
     private fun canWrite(module: TypeScriptClass, property: NestJSModuleProperty): Boolean {
-        val decorator = moduleDecorator(module) ?: return false
-        val literal = module.project.service<NestJSDecoratorService>().getObjectLiteralInitializer(decorator)
-        if (literal == null) return decoratorCall(decorator) != null
+        if (dynamicWritableArrays(module, property).isNotEmpty()) return true
+        val literal = project.service<NestJSModuleService>().decoratorMetadataLiteral(module)
+            ?: return moduleDecorator(module)?.let(::decoratorCall) != null
         val value = literal.findProperty(property.key)?.value ?: return true
         return writableArray(value) != null
     }
 
     private fun targetFile(module: TypeScriptClass, property: NestJSModuleProperty): PsiFile? {
-        val decorator = moduleDecorator(module) ?: return null
-        val literal = module.project.service<NestJSDecoratorService>().getObjectLiteralInitializer(decorator)
-        if (literal == null) return decoratorCall(decorator)?.containingFile
+        val dynamicArrays = dynamicWritableArrays(module, property)
+        if (dynamicArrays.isNotEmpty()) {
+            return dynamicArrays.map { it.containingFile }.distinctBy { fileKey(it) }.singleOrNull()
+                ?: module.containingFile
+        }
+        val literal = project.service<NestJSModuleService>().decoratorMetadataLiteral(module)
+            ?: return moduleDecorator(module)?.let(::decoratorCall)?.containingFile
         val propertyValue = literal.findProperty(property.key)?.value ?: return literal.containingFile
         return writableArray(propertyValue)?.containingFile
     }
 
     private fun insertReference(module: TypeScriptClass, property: NestJSModuleProperty, localName: String) {
-        val decorator = moduleDecorator(module) ?: return
-        val literal = module.project.service<NestJSDecoratorService>().getObjectLiteralInitializer(decorator)
+        val pointers = SmartPointerManager.getInstance(project).let { manager ->
+            dynamicWritableArrays(module, property).map { manager.createSmartPsiElementPointer(it) }
+        }
+        if (pointers.isNotEmpty()) {
+            // reformat after the first array drops the other elements, so each one is restored from its pointer.
+            pointers.forEach { pointer ->
+                val array = pointer.element ?: return@forEach
+                appendToArray(array, localName)
+            }
+            return
+        }
+        val literal = project.service<NestJSModuleService>().decoratorMetadataLiteral(module)
         if (literal == null) {
-            val call = decoratorCall(decorator) ?: return
+            val call = moduleDecorator(module)?.let(::decoratorCall) ?: return
             addModuleObject(call, property.key, localName)
             return
         }
@@ -134,6 +137,16 @@ internal object NestJSModuleRegistration {
         val array = writableArray(existing.value) ?: return
         appendToArray(array, localName)
     }
+
+    private fun dynamicWritableArrays(
+        module: TypeScriptClass,
+        property: NestJSModuleProperty,
+    ): List<JSArrayLiteralExpression> =
+        project.service<NestJSModuleService>().dynamicMetadataLiterals(module)
+            .mapNotNull { literal -> writableArray(literal.findProperty(property.key)?.value) }
+            .distinctBy { array -> fileKey(array.containingFile) to array.textRange.startOffset }
+
+    private fun fileKey(file: PsiFile): String = file.virtualFile?.path ?: file.name
 
     private fun ensureImport(host: PsiFile, bean: TypeScriptClass): String? {
         val exportedName = bean.name ?: return null
@@ -152,10 +165,10 @@ internal object NestJSModuleRegistration {
 
     private fun insertNamedImport(host: PsiFile, exportedName: String, specifier: String) {
         // JS PSI add() relocates import declarations, so the text is inserted directly.
-        val document = PsiDocumentManager.getInstance(host.project).getDocument(host)
+        val manager = PsiDocumentManager.getInstance(project)
+        val document = manager.getDocument(host)
             ?: host.virtualFile?.let { FileDocumentManager.getInstance().getDocument(it) }
             ?: return
-        val manager = PsiDocumentManager.getInstance(host.project)
         manager.doPostponedOperationsAndUnblockDocument(document)
         val lastImport = PsiTreeUtil.findChildrenOfType(host, ES6ImportSpecifier::class.java)
             .mapNotNull { it.declaration }
@@ -191,7 +204,7 @@ internal object NestJSModuleRegistration {
             val comma = trailingComma(last) ?: literal.addAfter(JSChangeUtil.createCommaPsiElement(literal), last)
             val added = literal.addAfter(property, comma)
             if (literal.text.contains("\n")) {
-                val newline = PsiParserFacade.getInstance(literal.project).createWhiteSpaceFromText("\n")
+                val newline = PsiParserFacade.getInstance(project).createWhiteSpaceFromText("\n")
                 literal.addBefore(newline, added)
             }
         }
@@ -216,21 +229,11 @@ internal object NestJSModuleRegistration {
         reformat(array)
     }
 
-    private fun writableArray(expression: JSExpression?): JSArrayLiteralExpression? {
-        val expr = expression?.let(JSUtils::unparenthesize) ?: return null
-        return when (expr) {
-            is JSArrayLiteralExpression -> expr
-            is JSReferenceExpression -> {
-                if (expr.qualifier != null) return null
-                val variable = expr.resolve() as? JSVariable ?: return null
-                variable.initializer?.let(JSUtils::unparenthesize) as? JSArrayLiteralExpression
-            }
-            else -> null
-        }
-    }
+    private fun writableArray(expression: JSExpression?): JSArrayLiteralExpression? =
+        expression?.resolveLocalInitializer() as? JSArrayLiteralExpression
 
     private fun moduleDecorator(module: TypeScriptClass): ES6Decorator? =
-        module.project.service<NestJSDecoratorService>()
+        project.service<NestJSDecoratorService>()
             .findNestDecorator(module, NestJSBeanType.MODULE.normalizedName)
 
     private fun decoratorCall(decorator: ES6Decorator): JSCallExpression? =
@@ -256,9 +259,7 @@ internal object NestJSModuleRegistration {
         val list = clazz.attributeList ?: return false
         if (!list.hasModifier(JSAttributeList.ModifierType.EXPORT)) return false
         val exportKeyword = list.findModifierElement(JSAttributeList.ModifierType.EXPORT) ?: return false
-        var sibling = exportKeyword.nextSibling
-        while (sibling != null && sibling.text.isBlank()) sibling = sibling.nextSibling
-        return sibling?.text != "default"
+        return PsiTreeUtil.skipWhitespacesAndCommentsForward(exportKeyword)?.text != "default"
     }
 
     private fun isSelf(module: TypeScriptClass, bean: TypeScriptClass): Boolean =
@@ -281,20 +282,17 @@ internal object NestJSModuleRegistration {
     private fun referenceName(expression: JSExpression): String? =
         (JSUtils.unparenthesize(expression) as? JSReferenceExpression)?.referenceName
 
-    private fun trailingComma(element: PsiElement): PsiElement? {
-        var next = element.nextSibling
-        while (next != null && next.text.isBlank()) next = next.nextSibling
-        return next?.takeIf { it.text == "," }
-    }
+    private fun trailingComma(element: PsiElement): PsiElement? =
+        PsiTreeUtil.skipWhitespacesAndCommentsForward(element)?.takeIf { it.text == "," }
 
     private fun relativePath(module: TypeScriptClass): String? {
         val file = module.containingFile.virtualFile ?: return module.containingFile.name
-        val base = module.project.basePath ?: return file.name
+        val base = project.basePath ?: return file.name
         val path = file.path
         return if (path.startsWith(base)) path.removePrefix(base).trimStart('/') else file.name
     }
 
     private fun reformat(element: PsiElement) {
-        CodeStyleManager.getInstance(element.project).reformat(element)
+        CodeStyleManager.getInstance(project).reformat(element)
     }
 }

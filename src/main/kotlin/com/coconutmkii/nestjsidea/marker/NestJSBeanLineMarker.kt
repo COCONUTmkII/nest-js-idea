@@ -30,8 +30,14 @@ abstract class NestJSBeanLineMarker(private val bean: NestJSBeanType) : RelatedI
 
         val marker = NavigationGutterIconBuilder.create(beanIcon)
             .setTargets(modules)
-            .setTooltipText(NestJSBundle.message("nestjs.marker.controller.navigate.to.modules"))
+            .setTooltipText(NestJSBundle.message(tooltipKey()))
             .createLineMarkerInfo(element)
         result.add(marker)
+    }
+
+    private fun tooltipKey(): String = when (bean) {
+        NestJSBeanType.INJECTABLE -> "nestjs.marker.injectable.navigate.to.modules"
+        NestJSBeanType.MODULE -> "nestjs.marker.module.navigate.to.modules"
+        else -> "nestjs.marker.controller.navigate.to.modules"
     }
 }

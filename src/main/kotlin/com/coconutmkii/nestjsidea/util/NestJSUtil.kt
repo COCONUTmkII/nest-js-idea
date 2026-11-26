@@ -35,7 +35,7 @@ private val nestProjectCacheKey = Key.create<CachedValue<Boolean>>("nestjs.is.ne
 
 fun isNestJsonFile(fileName: String): Boolean = NESTJS_JSON_NAMES.contains(fileName)
 
-internal fun nestFileName(typedName: String, kind: NestJSFileTemplate?): String {
+fun nestFileName(typedName: String, kind: NestJSFileTemplate?): String {
     val cleanName = typedName.trim().replace("\\s+".toRegex(), "").removeSuffix(".ts")
     return if (kind == null) "$cleanName.ts"
     else "${toKebabCase(cleanName.removeSuffix(kind.classSuffix))}.${kind.fileSuffix}.ts"

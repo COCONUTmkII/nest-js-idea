@@ -3,6 +3,7 @@ package com.coconutmkii.nestjsidea.services
 import com.coconutmkii.nestjsidea.framework.model.FORWARD_REF_FUNCTION
 import com.coconutmkii.nestjsidea.framework.model.NestJSBeanType
 import com.coconutmkii.nestjsidea.framework.model.NestJSProviderProperty
+import com.coconutmkii.nestjsidea.util.resolveLocalInitializer
 import com.intellij.lang.javascript.psi.JSArrayLiteralExpression
 import com.intellij.lang.javascript.psi.JSCallExpression
 import com.intellij.lang.javascript.psi.JSConditionalExpression
@@ -10,7 +11,6 @@ import com.intellij.lang.javascript.psi.JSExpression
 import com.intellij.lang.javascript.psi.JSObjectLiteralExpression
 import com.intellij.lang.javascript.psi.JSReferenceExpression
 import com.intellij.lang.javascript.psi.JSSpreadExpression
-import com.intellij.lang.javascript.psi.JSVariable
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
 import com.intellij.lang.javascript.psi.util.JSUtils
 import com.intellij.openapi.components.Service
@@ -71,8 +71,7 @@ class NestJSBeanService {
                 unwrapped.expressions.forEach { collectElement(it, visited, result) }
 
             is JSReferenceExpression ->
-                (unwrapped.resolve() as? JSVariable)?.initializer
-                    ?.let { resolveArrayElements(it, visited, result) }
+                unwrapped.resolveLocalInitializer()?.let { resolveArrayElements(it, visited, result) }
 
             // [...(isProd ? [ProdModule] : [])]
             is JSConditionalExpression -> {
@@ -91,8 +90,7 @@ class NestJSBeanService {
         when (val e = JSUtils.unparenthesize(element ?: return)) {
             is JSReferenceExpression -> {
                 e.referenceName?.let(result::add)
-                (e.resolve() as? JSVariable)?.initializer
-                    ?.let { resolveArrayElements(it, visited, result) }
+                e.resolveLocalInitializer()?.let { resolveArrayElements(it, visited, result) }
             }
             is JSSpreadExpression ->
                 resolveArrayElements(e.expression ?: return, visited, result)
