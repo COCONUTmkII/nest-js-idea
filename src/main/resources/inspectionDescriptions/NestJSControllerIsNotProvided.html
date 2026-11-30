@@ -92,5 +92,17 @@ export class MyModule {
 }
 </code></pre>
 
+<p>
+  The <b>Register in module</b> quick fix adds the controller to the <code>controllers</code> of a module and inserts
+  the required <code>import</code> statement. If only one suitable module exists, or the module is in the
+  same file or in the same directory, the fix targets it directly. Otherwise, a list of candidate modules is shown.
+</p>
+
+<p>
+  The fix edits the static <code>@Module({...})</code> metadata. Arrays returned from <code>forRoot()</code> /
+  <code>forFeature()</code> are only edited when the decorator cannot be changed, for example when its array is
+  a function call. Arrays declared in another file are never modified, because other modules may share them.
+</p>
+
 </body>
 </html>

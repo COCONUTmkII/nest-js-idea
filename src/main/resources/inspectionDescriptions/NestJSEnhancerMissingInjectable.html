@@ -1,0 +1,25 @@
+<html>
+<body>
+
+<p>
+    Reports NestJS guards, pipes, interceptors, filters or middleware that declare constructor dependencies
+    but are missing <code>@Injectable()</code>.
+</p>
+
+<p>
+    Nest relies on TypeScript's emitted <code>design:paramtypes</code> metadata to inject constructor arguments.
+    That metadata is only preserved when the class has a decorator. Guards and similar classes often have no
+    class decorator of their own, so constructor injection silently fails unless <code>@Injectable()</code>
+    is added.
+</p>
+
+<p>
+    Exception filters decorated with <code>@Catch()</code> already have a class decorator, so they are not reported.
+</p>
+
+<p>
+    The <b>Add @Injectable()</b> quick fix inserts the decorator and imports it from <code>@nestjs/common</code>.
+</p>
+
+</body>
+</html>

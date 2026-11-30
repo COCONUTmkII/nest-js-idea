@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+### Added
+- Inspections for controllers, injectables and modules that are not registered in any module
+- Quick fix "Register in module…" that adds a controller, provider or module to a module and inserts the import
+- Inspections for guards, pipes, interceptors, exception filters and middleware that are not bound anywhere,
+  with quick fixes to register them globally, apply them to a controller or apply middleware in a module
+- Inspection and quick fix for enhancers that are missing `@Injectable()`
+- Gutter icons to navigate from a controller, provider or module to the modules using it
+- File-based indexes for NestJS decorators and root modules (`NestFactory`, `CommandFactory`)
+### Changed
+- Classes in module metadata are matched by the class they resolve to, not by name: import aliases work and
+  same-named classes in different files or applications no longer hide each other
+- The quick fix prefers the static `@Module({...})` metadata over `DynamicModule` objects returned from `forRoot()`
+  and never writes into arrays declared in other files
+- The quick fix works lazily (no module scanning during highlighting), makes the target file writable and
+  can be undone in all changed files at once
+- Added imports respect the file's quotes and semicolons, are placed below license headers, avoid name clashes
+  and use the `.js` suffix with `node16` / `nodenext` module resolution
+- The plugin requires IntelliJ-based IDEs 2024.2 or newer (previously 2024.1) and is built with JDK 21
+
+### Fixed
+- Wrong inspection name for injectables and missing inspection descriptions
+- Warning stayed after the quick fix for `DynamicModule` objects returned through a variable
+
 ## [0.0.9] - 2026-09-28
 ### Added
 - Increased performance with indexes

@@ -1,0 +1,76 @@
+<html>
+<body>
+
+<p>
+    Reports NestJS providers that are not registered in any module.
+</p>
+
+<p>
+    A class decorated with <code>@Injectable</code> can be injected only after it is listed in the
+    <code>providers</code> of a module. If no module provides it, Nest fails at startup with
+    <i>"Nest can't resolve dependencies"</i> as soon as the class is injected somewhere.
+</p>
+
+<p>
+    A provider is considered <b>registered</b> if it appears in the <code>providers</code> of any module,
+    either in <code>@Module({...})</code> or in a <code>DynamicModule</code> returned from a static method
+    such as <code>forRoot()</code>. The following forms are recognized:
+</p>
+
+<pre><code>
+@Module({
+  providers: [
+    UsersService,                                          // class provider
+    { provide: CACHE_TOKEN, useClass: RedisCache },        // useClass
+    { provide: LegacyService, useExisting: UsersService }, // useExisting
+    ...repositoryProviders,                                // spread of a local array
+    isProd ? ProdMailer : DevMailer,                       // conditional
+  ],
+})
+export class UsersModule {}
+</code></pre>
+
+<p>
+    Example of a provider that will be reported:
+</p>
+
+<pre><code>
+import { Injectable } from '@nestjs/common';
+
+@Injectable()
+export class UsersService {}
+</code></pre>
+
+<p>
+    To fix the problem, add the class to the <code>providers</code> of a module:
+</p>
+
+<pre><code>
+import { Module } from '@nestjs/common';
+import { UsersService } from './users.service';
+
+@Module({
+  providers: [UsersService],
+})
+export class UsersModule {}
+</code></pre>
+
+<p>
+    The <b>Register in module</b> quick fix adds the class to the <code>providers</code> of a module and inserts
+    the required <code>import</code> statement. If only one suitable module exists, or the module is in the
+    same file or in the same directory, the fix targets it directly. Otherwise, a list of candidate modules is shown.
+</p>
+
+<p>
+    Guards, pipes, interceptors, exception filters and middleware are handled by the dedicated NestJS enhancer
+    inspections instead of this one, even when they are also marked with <code>@Injectable</code>.
+</p>
+
+<p>
+  The fix edits the static <code>@Module({...})</code> metadata. Arrays returned from <code>forRoot()</code> /
+  <code>forFeature()</code> are only edited when the decorator cannot be changed, for example when its array is
+  a function call. Arrays declared in another file are never modified, because other modules may share them.
+</p>
+
+</body>
+</html>

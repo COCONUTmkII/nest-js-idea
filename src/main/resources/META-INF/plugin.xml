@@ -10,6 +10,9 @@
 
     <resource-bundle>messages.NestJSBundle</resource-bundle>
     <extensions defaultExtensionNs="com.intellij">
+        <codeInsight.lineMarkerProvider language="TypeScript" implementationClass="com.coconutmkii.nestjsidea.marker.NestJSControllerLineMarker"/>
+        <codeInsight.lineMarkerProvider language="TypeScript" implementationClass="com.coconutmkii.nestjsidea.marker.NestJSInjectableLineMarker"/>
+        <codeInsight.lineMarkerProvider language="TypeScript" implementationClass="com.coconutmkii.nestjsidea.marker.NestJSModuleLineMarker"/>
         <fileType name="JSON" language="JSON" fileNames="nest-cli.json"/>
         <directoryProjectGenerator implementation="com.coconutmkii.nestjsidea.window.NestJSProjectGenerator"/>
         <framework.detector implementation="com.coconutmkii.nestjsidea.framework.NestJSFrameworkDetector"/>
@@ -34,10 +37,38 @@
                          key="nestjs.inspection.controller.is.not.provided"
         />
         <localInspection language="TypeScript"
-                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSModuleIsNotUsedProvidedInspection"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSModuleIsNotProvidedInspection"
                          level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
                          key="nestjs.inspection.module.is.not.used"
         />
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSInjectableIsNotProvidedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.injectable.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSGuardIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.guard.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSPipeIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.pipe.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSInterceptorIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.interceptor.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSExceptionFilterIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.filter.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSMiddlewareIsNotUsedInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.middleware.is.not.used"/>
+        <localInspection language="TypeScript"
+                         implementationClass="com.coconutmkii.nestjsidea.inspections.NestJSEnhancerMissingInjectableInspection"
+                         level="WARNING" enabledByDefault="true" groupKey="nestjs.inspection.group.name"
+                         key="nestjs.inspection.enhancer.missing.injectable"/>
         <fileBasedIndex implementation="com.coconutmkii.nestjsidea.index.NestJSDecoratorIndex"/>
         <fileBasedIndex implementation="com.coconutmkii.nestjsidea.index.NestJSRootModuleIndex"/>
     </extensions>

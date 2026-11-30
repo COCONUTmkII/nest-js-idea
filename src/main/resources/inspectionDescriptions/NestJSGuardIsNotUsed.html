@@ -1,0 +1,24 @@
+<html>
+<body>
+
+<p>
+    Reports NestJS guards that are not applied anywhere in the application.
+</p>
+
+<p>
+    A class is treated as a guard if it implements <code>CanActivate</code>, extends <code>AuthGuard(...)</code>,
+    or extends another guard. It is considered <b>applied</b> when it is referenced in
+    <code>@UseGuards()</code>, <code>APP_GUARD</code>, <code>app.useGlobalGuards()</code>, another class's
+    <code>extends</code> clause, or a constructor parameter.
+</p>
+
+<p>
+    Quick fixes:
+</p>
+<ul>
+    <li><b>Register globally</b> — add <code>{ provide: APP_GUARD, useClass: X }</code> to a root module</li>
+    <li><b>Apply to controller…</b> — add <code>@UseGuards(X)</code> to a controller (or append to an existing one)</li>
+</ul>
+
+</body>
+</html>

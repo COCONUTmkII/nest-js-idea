@@ -1,0 +1,72 @@
+<html>
+<body>
+
+<p>
+    Reports NestJS modules that are not used anywhere in the application.
+</p>
+
+<p>
+    A class decorated with <code>@Module</code> becomes part of the application only when it is reachable
+    from the root module. Modules that are neither imported by another module nor used for bootstrapping
+    are never instantiated, so their controllers and providers are silently ignored.
+</p>
+
+<p>
+    A module is considered <b>used</b> if at least one of the following is true:
+</p>
+
+<ul>
+    <li>It is listed in the <code>imports</code> of another module, either in <code>@Module({...})</code>
+        or in a <code>DynamicModule</code> returned from a static method such as <code>forRoot()</code></li>
+    <li>It is the root module passed to <code>NestFactory.create()</code>,
+        <code>NestFactory.createMicroservice()</code> or <code>NestFactory.createApplicationContext()</code></li>
+</ul>
+
+<p>
+    The following forms of <code>imports</code> are recognized:
+</p>
+
+<pre><code>
+@Module({
+  imports: [
+    UsersModule,                         // direct reference
+    ConfigModule.forRoot(),              // dynamic module
+    forwardRef(() => AuthModule),        // circular dependency
+    ...sharedModules,                    // spread of a local array
+    isProd ? ProdModule : DevModule,     // conditional
+  ],
+})
+export class AppModule {}
+</code></pre>
+
+<p>
+    Example of a module that will be reported:
+</p>
+
+<pre><code>
+import { Module } from '@nestjs/common';
+
+@Module({})
+export class UnusedModule {}
+</code></pre>
+
+<p>
+    To fix the problem, import the module into another module or use it as the application entry point:
+</p>
+
+<pre><code>
+@Module({
+  imports: [UnusedModule],
+})
+export class AppModule {}
+</code></pre>
+
+<p>
+    The <b>Register in module</b> quick fix adds the module to the <code>imports</code> of a module and inserts
+    the required <code>import</code> statement. If only one suitable module exists, or the module is in the
+    same file, in the same directory, or is the only root module, the fix targets it directly.
+    Otherwise, a list of candidate modules is shown.
+</p>
+
+</body>
+</html>

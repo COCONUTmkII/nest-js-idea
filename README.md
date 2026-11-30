@@ -13,6 +13,10 @@ Features:
 - NestJS CLI schematic integration
 - Custom file icons for NestJS files
 - Project and module generators
+- Inspections with quick fixes for controllers, providers, modules, guards, pipes, interceptors, exception filters and middleware that are not registered or applied anywhere
+- Gutter icons to navigate from a controller, provider or module to the modules using it
+
+Inspections and gutter icons work in TypeScript files.
 
 This plugin enhances your development experience with NestJS by providing intelligent code generation, project scaffolding, and IDE integration.
 <!-- Plugin description end -->
