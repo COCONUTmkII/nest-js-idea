@@ -4,6 +4,11 @@ import com.coconutmkii.nestjsidea.NestJSBundle
 import com.coconutmkii.nestjsidea.inspections.NestJSControllerIsNotProvidedInspection
 import com.coconutmkii.nestjsidea.inspections.NestJSInjectableIsNotProvidedInspection
 import com.coconutmkii.nestjsidea.inspections.NestJSModuleIsNotProvidedInspection
+import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.openapi.fileEditor.impl.text.TextEditorProvider
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
 import java.io.File
 
@@ -45,33 +50,35 @@ class NestJSRegisterInModuleQuickFixTest : NestJSInspectionsTestBase() {
         assertProjectFileEquals("app.module.ts", "inspections/quickfix/root-after/app.module.ts")
     }
 
-    fun testNoFixWhenArrayIsCall() {
+    fun testNothingIsWrittenWhenArrayIsCall() {
         myFixture.configureByFile("inspections/quickfix/unwritable.ts")
-        assertEmpty(nestFixNames())
+        val before = myFixture.file.text
+        launch(NestJSBundle.message("nestjs.quickfix.register.in.module"))
+        assertEquals(before, myFixture.file.text)
     }
 
-    fun testAddsControllerToDynamicModule() {
+    fun testStaticDecoratorWinsOverDynamicModule() {
         myFixture.configureByFile("inspections/quickfix/dynamicControllers.ts")
         launch(addTo("TestController", "SessionModule"))
         myFixture.checkResultByFile("inspections/quickfix/dynamicControllers.after.ts")
         assertNotReported("TestController")
     }
 
-    fun testAddsProviderToDynamicVariable() {
+    fun testAddsProviderToDynamicVariableWhenDecoratorIsUnwritable() {
         myFixture.configureByFile("inspections/quickfix/dynamicProviders.ts")
         launch(addTo("ExtraService", "SessionModule"))
         myFixture.checkResultByFile("inspections/quickfix/dynamicProviders.after.ts")
         assertNotReported("ExtraService")
     }
 
-    fun testAddsControllerToDynamicModuleReturnedThroughVariable() {
+    fun testAddsControllerToDynamicModuleReturnedThroughVariableWhenDecoratorIsUnwritable() {
         myFixture.configureByFile("inspections/quickfix/dynamicReturnVariable.ts")
         launch(addTo("TestController", "SessionModule"))
         myFixture.checkResultByFile("inspections/quickfix/dynamicReturnVariable.after.ts")
         assertNotReported("TestController")
     }
 
-    fun testSkipsDynamicReturnWithoutProperty() {
+    fun testEmptyModuleDecoratorGetsMetadataInsteadOfDynamicReturn() {
         myFixture.configureByFile("inspections/quickfix/dynamicForFeature.ts")
         launch(addTo("TestController", "SessionModule"))
         myFixture.checkResultByFile("inspections/quickfix/dynamicForFeature.after.ts")
@@ -90,6 +97,42 @@ class NestJSRegisterInModuleQuickFixTest : NestJSInspectionsTestBase() {
         launch(addTo("TestController", "TestModule"))
         myFixture.checkResultByFile("inspections/quickfix/dynamicUnwritable.after.ts")
         assertNotReported("TestController")
+    }
+
+    fun testSharedArrayFromAnotherFileIsNeverWritten() {
+        configureProjectFile("inspections/quickfix/sharedArray", "my.controller.ts", "MyController")
+        val shared = myFixture.findFileInTempDir("shared.ts")
+        val module = myFixture.findFileInTempDir("a.module.ts")
+        val sharedBefore = PsiManager.getInstance(project).findFile(shared)!!.text
+        val moduleBefore = PsiManager.getInstance(project).findFile(module)!!.text
+
+        launch(NestJSBundle.message("nestjs.quickfix.register.in.module"))
+
+        assertEquals(sharedBefore, PsiManager.getInstance(project).findFile(shared)!!.text)
+        assertEquals(moduleBefore, PsiManager.getInstance(project).findFile(module)!!.text)
+    }
+
+    fun testUndoRevertsTheModuleFile() {
+        configureProjectFile("inspections/quickfix/sibling", "my.controller.ts", "MyController")
+        val module = PsiManager.getInstance(project).findFile(myFixture.findFileInTempDir("users.module.ts"))!!
+        val before = module.text
+
+        launch(addTo("MyController", "UsersModule"))
+        assertFalse(before == module.text)
+
+        val undoManager = UndoManager.getInstance(project)
+        val editor = TextEditorProvider.getInstance().getTextEditor(myFixture.editor)
+        assertTrue(undoManager.isUndoAvailable(editor))
+        // A command touching several files is a global action, the platform confirms it before undoing.
+        val previousDialog = TestDialogManager.setTestDialog(TestDialog.OK)
+        try {
+            undoManager.undo(editor)
+        } finally {
+            TestDialogManager.setTestDialog(previousDialog)
+        }
+
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        assertEquals(before, module.text)
     }
 
     fun testChooserWhenSeveralModules() {

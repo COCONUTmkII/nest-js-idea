@@ -29,7 +29,7 @@ abstract class NestJSBeanNotReferencedInspection(
 
                 val owner = decoratorService.getClassForDecoratorElement(decorator) ?: return
                 val name = owner.nameIdentifier ?: return
-                if (beanService.isNestJsBeanReferenced(owner, project, beanType)) return
+                if (beanService.isNestJsBeanReferenced(owner, beanType)) return
 
                 val message = NestJSBundle.message(messageKey)
                 val fix = beanType.registrationProperty?.let { NestJSRegisterInModuleQuickFix.create(owner, it) }

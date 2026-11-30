@@ -5,7 +5,7 @@ import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
 import com.coconutmkii.nestjsidea.framework.model.NestJSRegistrationChoice
 import com.coconutmkii.nestjsidea.util.NESTJS_COMMON_PACKAGE
 import com.coconutmkii.nestjsidea.util.NESTJS_CORE_PACKAGE
-import com.intellij.lang.javascript.psi.JSBlockStatement
+import com.coconutmkii.nestjsidea.util.projectRelativePath
 import com.intellij.lang.javascript.psi.JSCallExpression
 import com.intellij.lang.javascript.psi.JSExpression
 import com.intellij.lang.javascript.psi.JSFunction
@@ -62,9 +62,7 @@ class NestJSEnhancerBindingService(private val project: Project) {
     fun displayLabel(clazz: TypeScriptClass): String {
         val name = clazz.name ?: return clazz.containingFile.name
         val file = clazz.containingFile.virtualFile ?: return name
-        val base = project.basePath ?: return "$name — ${file.name}"
-        val path = if (file.path.startsWith(base)) file.path.removePrefix(base).trimStart('/') else file.name
-        return "$name — $path"
+        return "$name — ${projectRelativePath(project, file)}"
     }
 
     fun registerGlobally(bean: TypeScriptClass, module: TypeScriptClass, type: NestJSEnhancerType) {

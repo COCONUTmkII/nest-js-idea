@@ -10,6 +10,12 @@ import com.intellij.util.indexing.ScalarIndexExtension
 import com.intellij.util.io.EnumeratorStringDescriptor
 import com.intellij.util.io.KeyDescriptor
 
+/**
+ * Indexes the names of decorators used in a file.
+ *
+ * Only files that mention `@nestjs/` are indexed, a cheap way to skip the rest of the project. As a result, a class
+ * whose decorators come through a barrel file (`import { Module } from '@app/common'`) is not found by this index.
+ */
 class NestJSDecoratorIndex : ScalarIndexExtension<String>() {
     override fun getName(): ID<String, Void> = KEY
 

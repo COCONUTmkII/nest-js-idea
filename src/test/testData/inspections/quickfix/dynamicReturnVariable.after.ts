@@ -1,6 +1,12 @@
-import { Controller, DynamicModule, Module } from '@nestjs/common';
+import {Controller, DynamicModule, Module} from '@nestjs/common';
 
-@Module({})
+function build(): unknown[] {
+    return [];
+}
+
+@Module({
+    controllers: build(),
+})
 export class SessionModule {
     static forRoot(): DynamicModule {
         const result = {

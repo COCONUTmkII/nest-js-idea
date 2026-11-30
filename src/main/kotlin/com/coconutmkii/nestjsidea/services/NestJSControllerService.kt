@@ -17,18 +17,6 @@ class NestJSControllerService(private val project: Project) {
     private val controllersCacheKey =
         Key.create<CachedValue<List<TypeScriptClass>>>("nestjs.controllers.cache")
 
-    fun isControllerUsedAnywhere(
-        controller: TypeScriptClass,
-        allModules: List<TypeScriptClass>
-    ): Boolean {
-        val targetName = controller.name ?: return false
-        val moduleService = project.service<NestJSModuleService>()
-
-        return allModules.any { module ->
-            targetName in moduleService.buildModuleMetadata(module).controllers
-        }
-    }
-
     fun findAllNestControllers(): List<TypeScriptClass> = CachedValuesManager
         .getManager(project)
         .getCachedValue(

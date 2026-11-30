@@ -3,6 +3,7 @@ package com.coconutmkii.nestjsidea.services
 import com.coconutmkii.nestjsidea.framework.model.NestJSBeanType
 import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
 import com.coconutmkii.nestjsidea.framework.model.NestJSRegistrationChoice
+import com.coconutmkii.nestjsidea.util.projectRelativePath
 import com.coconutmkii.nestjsidea.util.resolveLocalInitializer
 import com.intellij.lang.javascript.psi.JSArrayLiteralExpression
 import com.intellij.lang.javascript.psi.JSCallExpression
@@ -64,8 +65,8 @@ class NestJSModuleRegistrationService(private val project: Project) {
         custom: Pair<String, (JSExpression) -> Boolean>?,
     ) {
         val modulePointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(module)
-        val host = targetFile(module, property) ?: return
-        val localName = project.service<NestJSImportService>().ensureImport(host, bean) ?: return
+        if (writeTarget(module, property) == null) return
+        val localName = project.service<NestJSImportService>().ensureImport(module.containingFile, bean) ?: return
         val freshModule = modulePointer.element ?: return
         val text = custom?.first?.replace(BEAN_PLACEHOLDER, localName) ?: localName
         val duplicate = custom?.second ?: { expression -> referenceName(expression) == localName }
@@ -114,24 +115,33 @@ class NestJSModuleRegistrationService(private val project: Project) {
         return null
     }
 
-    private fun canWrite(module: TypeScriptClass, property: NestJSModuleProperty): Boolean {
-        if (dynamicWritableArrays(module, property).isNotEmpty()) return true
+    private fun canWrite(module: TypeScriptClass, property: NestJSModuleProperty): Boolean =
+        writeTarget(module, property) != null
+
+    /**
+     * Where [property] of [module] is edited. The static `@Module({...})` metadata has priority: it is used whenever it can
+     * be changed, even if a `forRoot()` / `forFeature()` returns a `DynamicModule` that also lists the property.
+     * The first writable array of such a dynamic return is only used when the decorator cannot be edited
+     * (its array is a call, a reference to another file, `@Module(CONFIG)`, ...). Arrays declared in other files are never
+     * written to because they can be shared with other modules.
+     */
+    private fun writeTarget(module: TypeScriptClass, property: NestJSModuleProperty): WriteTarget? {
+        val file = module.containingFile
         val literal = project.service<NestJSModuleService>().decoratorMetadataLiteral(module)
-            ?: return moduleDecorator(module)?.let(::decoratorCall) != null
-        val value = literal.findProperty(property.key)?.value ?: return true
-        return writableArray(value) != null
+        if (literal != null) {
+            val value = literal.findProperty(property.key)?.value ?: return WriteTarget.NewProperty(literal)
+            sameFileArray(value, file)?.let { return WriteTarget.Array(it) }
+        } else {
+            val call = moduleDecorator(module)?.let(::decoratorCall)
+            if (call != null && call.arguments.isEmpty()) return WriteTarget.NewObject(call)
+        }
+        return dynamicWritableArrays(module, property).firstOrNull()?.let { WriteTarget.Array(it) }
     }
 
-    private fun targetFile(module: TypeScriptClass, property: NestJSModuleProperty): PsiFile? {
-        val dynamicArrays = dynamicWritableArrays(module, property)
-        if (dynamicArrays.isNotEmpty()) {
-            return dynamicArrays.map { it.containingFile }.distinctBy { fileKey(it) }.singleOrNull()
-                ?: module.containingFile
-        }
-        val literal = project.service<NestJSModuleService>().decoratorMetadataLiteral(module)
-            ?: return moduleDecorator(module)?.let(::decoratorCall)?.containingFile
-        val propertyValue = literal.findProperty(property.key)?.value ?: return literal.containingFile
-        return writableArray(propertyValue)?.containingFile
+    private sealed interface WriteTarget {
+        class Array(val array: JSArrayLiteralExpression) : WriteTarget
+        class NewProperty(val literal: JSObjectLiteralExpression) : WriteTarget
+        class NewObject(val call: JSCallExpression) : WriteTarget
     }
 
     private fun insertReference(
@@ -140,29 +150,12 @@ class NestJSModuleRegistrationService(private val project: Project) {
         elementText: String,
         alreadyPresent: (JSExpression) -> Boolean,
     ) {
-        val pointers = SmartPointerManager.getInstance(project).let { manager ->
-            dynamicWritableArrays(module, property).map { manager.createSmartPsiElementPointer(it) }
+        when (val target = writeTarget(module, property)) {
+            is WriteTarget.Array -> appendToArray(target.array, elementText, alreadyPresent)
+            is WriteTarget.NewProperty -> addProperty(target.literal, property.key, elementText)
+            is WriteTarget.NewObject -> addModuleObject(target.call, property.key, elementText)
+            null -> Unit
         }
-        if (pointers.isNotEmpty()) {
-            pointers.forEach { pointer ->
-                val array = pointer.element ?: return@forEach
-                appendToArray(array, elementText, alreadyPresent)
-            }
-            return
-        }
-        val literal = project.service<NestJSModuleService>().decoratorMetadataLiteral(module)
-        if (literal == null) {
-            val call = moduleDecorator(module)?.let(::decoratorCall) ?: return
-            addModuleObject(call, property.key, elementText)
-            return
-        }
-        val existing = literal.findProperty(property.key)
-        if (existing == null) {
-            addProperty(literal, property.key, elementText)
-            return
-        }
-        val array = writableArray(existing.value) ?: return
-        appendToArray(array, elementText, alreadyPresent)
     }
 
     private fun dynamicWritableArrays(
@@ -170,10 +163,8 @@ class NestJSModuleRegistrationService(private val project: Project) {
         property: NestJSModuleProperty,
     ): List<JSArrayLiteralExpression> =
         project.service<NestJSModuleService>().dynamicMetadataLiterals(module)
-            .mapNotNull { literal -> writableArray(literal.findProperty(property.key)?.value) }
-            .distinctBy { array -> fileKey(array.containingFile) to array.textRange.startOffset }
-
-    private fun fileKey(file: PsiFile): String = file.virtualFile?.path ?: file.name
+            .mapNotNull { literal -> sameFileArray(literal.findProperty(property.key)?.value, module.containingFile) }
+            .distinct()
 
     private fun addModuleObject(call: JSCallExpression, key: String, elementText: String) {
         val arguments = call.argumentList ?: return
@@ -225,8 +216,11 @@ class NestJSModuleRegistrationService(private val project: Project) {
         reformat(array)
     }
 
-    private fun writableArray(expression: JSExpression?): JSArrayLiteralExpression? =
-        expression?.resolveLocalInitializer() as? JSArrayLiteralExpression
+    private fun sameFileArray(expression: JSExpression?, moduleFile: PsiFile): JSArrayLiteralExpression? {
+        val array = expression?.resolveLocalInitializer() as? JSArrayLiteralExpression ?: return null
+        val arrayFile = array.containingFile.virtualFile
+        return array.takeIf { arrayFile != null && arrayFile == moduleFile.virtualFile }
+    }
 
     private fun moduleDecorator(module: TypeScriptClass): ES6Decorator? =
         project.service<NestJSDecoratorService>()
@@ -252,12 +246,8 @@ class NestJSModuleRegistrationService(private val project: Project) {
     private fun trailingComma(element: PsiElement): PsiElement? =
         PsiTreeUtil.skipWhitespacesAndCommentsForward(element)?.takeIf { it.text == "," }
 
-    private fun relativePath(module: TypeScriptClass): String? {
-        val file = module.containingFile.virtualFile ?: return module.containingFile.name
-        val base = project.basePath ?: return file.name
-        val path = file.path
-        return if (path.startsWith(base)) path.removePrefix(base).trimStart('/') else file.name
-    }
+    private fun relativePath(module: TypeScriptClass): String? =
+        module.containingFile.virtualFile?.let { projectRelativePath(project, it) } ?: module.containingFile.name
 
     private fun reformat(element: PsiElement) {
         CodeStyleManager.getInstance(project).reformat(element)

@@ -129,6 +129,21 @@ class NestJSRootModuleIndexTest : BasePlatformTestCase() {
         assertEquals(listOf(main), filesBootstrapping("AppModule"))
     }
 
+    fun `test nest commander root module is indexed`() {
+        val main = addMain(
+            """
+            import { CommandFactory } from 'nest-commander';
+            import { AppModule } from './app.module';
+
+            async function bootstrap() {
+              await CommandFactory.run(AppModule);
+            }
+            """
+        )
+
+        assertEquals(listOf(main), filesBootstrapping("AppModule"))
+    }
+
     private fun addMain(text: String): VirtualFile =
         myFixture.addFileToProject("main.ts", text.trimIndent()).virtualFile
 

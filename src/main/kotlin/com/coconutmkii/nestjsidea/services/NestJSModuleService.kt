@@ -1,13 +1,17 @@
 package com.coconutmkii.nestjsidea.services
 
+import com.coconutmkii.nestjsidea.framework.model.BeanRef
 import com.coconutmkii.nestjsidea.framework.model.DYNAMIC_MODULE_DISCRIMINATOR
 import com.coconutmkii.nestjsidea.framework.model.NestJSBeanType
 import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
 import com.coconutmkii.nestjsidea.framework.model.NestJsModuleMetadata
+import com.coconutmkii.nestjsidea.framework.model.containsBean
 import com.coconutmkii.nestjsidea.index.NestJSDecoratorIndex
 import com.coconutmkii.nestjsidea.index.NestJSRootModuleIndex
 import com.coconutmkii.nestjsidea.util.resolveLocalInitializer
+import com.coconutmkii.nestjsidea.util.resolveToClass
 import com.intellij.lang.javascript.psi.JSObjectLiteralExpression
+import com.intellij.lang.javascript.psi.JSReferenceExpression
 import com.intellij.lang.javascript.psi.JSReturnStatement
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptFunction
@@ -28,23 +32,38 @@ import com.intellij.util.indexing.FileBasedIndex
 @Service(Service.Level.PROJECT)
 class NestJSModuleService {
 
+    private val rootModuleKey = Key.create<CachedValue<Boolean>>("nestjs.root.module")
+
+    private val dynamicLiteralsKey =
+        Key.create<CachedValue<List<JSObjectLiteralExpression>>>("nestjs.dynamic.module.literals")
+
     private val modulesCacheKey =
         Key.create<CachedValue<List<TypeScriptClass>>>(
             "nestjs.modules.cache"
         )
 
-    fun isRootModule(
-        module: TypeScriptClass
-    ): Boolean {
-        val name = module.name ?: return false
+    /** Whether [module] is passed to a bootstrap call (`NestFactory.create(AppModule)`, see [NestJSRootModuleIndex]). */
+    fun isRootModule(module: TypeScriptClass): Boolean =
+        CachedValuesManager.getManager(module.project).getCachedValue(
+            module,
+            rootModuleKey,
+            { CachedValueProvider.Result.create(computeIsRootModule(module), PsiModificationTracker.MODIFICATION_COUNT) },
+            false,
+        )
 
-        return FileBasedIndex.getInstance()
-            .getContainingFiles(
-                NestJSRootModuleIndex.KEY,
-                name,
-                GlobalSearchScope.projectScope(module.project)
-            )
-            .isNotEmpty()
+    private fun computeIsRootModule(module: TypeScriptClass): Boolean {
+        val name = module.name ?: return false
+        val psiManager = PsiManager.getInstance(module.project)
+        val files = FileBasedIndex.getInstance()
+            .getContainingFiles(NestJSRootModuleIndex.KEY, name, GlobalSearchScope.projectScope(module.project))
+
+        return files.any { file ->
+            val psiFile = psiManager.findFile(file) ?: return@any false
+            NestJSRootModuleIndex.rootModuleReferences(psiFile).any { reference ->
+                val resolved = reference.resolveToClass()
+                if (resolved != null) module.manager.areElementsEquivalent(resolved, module) else reference.referenceName == name
+            }
+        }
     }
 
     fun findAllNestModules(
@@ -77,8 +96,8 @@ class NestJSModuleService {
 
     fun isModuleImported(
         module: TypeScriptClass,
-        targetModuleName: String
-    ): Boolean = buildModuleMetadata(module).imports.contains(targetModuleName)
+        target: TypeScriptClass
+    ): Boolean = buildModuleMetadata(module).imports.containsBean(target)
 
     fun buildModuleMetadata(module: TypeScriptClass): NestJsModuleMetadata =
         CachedValuesManager.getCachedValue(module) {
@@ -100,7 +119,20 @@ class NestJSModuleService {
      * `DynamicModule` objects returned from the module's own methods, e.g. `forRoot()`, either inline or through a
      * local variable (`return result`). Only literals in the module's file are returned, since they are edited in place.
      */
-    fun dynamicMetadataLiterals(module: TypeScriptClass): List<JSObjectLiteralExpression> {
+    fun dynamicMetadataLiterals(module: TypeScriptClass): List<JSObjectLiteralExpression> =
+        CachedValuesManager.getManager(module.project).getCachedValue(
+            module,
+            dynamicLiteralsKey,
+            {
+                CachedValueProvider.Result.create(
+                    computeDynamicMetadataLiterals(module),
+                    PsiModificationTracker.MODIFICATION_COUNT,
+                )
+            },
+            false,
+        )
+
+    private fun computeDynamicMetadataLiterals(module: TypeScriptClass): List<JSObjectLiteralExpression> {
         val moduleFile = module.containingFile.virtualFile
         return PsiTreeUtil.findChildrenOfType(module, TypeScriptFunction::class.java)
             .asSequence()
@@ -112,21 +144,29 @@ class NestJSModuleService {
             .mapNotNull { statement -> statement.expression?.resolveLocalInitializer() as? JSObjectLiteralExpression }
             .filter { it.findProperty(DYNAMIC_MODULE_DISCRIMINATOR) != null }
             .filter { moduleFile != null && it.containingFile.virtualFile == moduleFile }
+            .filter { pointsToModule(it, module) }
             .distinct()
             .toList()
+    }
+
+    /** `module: X` of a `DynamicModule` literal must be this class, otherwise it belongs to some other module. */
+    private fun pointsToModule(literal: JSObjectLiteralExpression, module: TypeScriptClass): Boolean {
+        val reference = literal.findProperty(DYNAMIC_MODULE_DISCRIMINATOR)?.value as? JSReferenceExpression ?: return true
+        val resolved = reference.resolveToClass() ?: return true
+        return module.manager.areElementsEquivalent(resolved, module)
     }
 
     fun isModuleUsedAnywhere(
         targetModule: TypeScriptClass,
         allModules: List<TypeScriptClass>
     ): Boolean {
-        val targetName = targetModule.name ?: return false
+        if (targetModule.name == null) return false
 
         return isRootModule(targetModule) || allModules.any { module ->
             if (module.manager.areElementsEquivalent(module, targetModule)) {
                 return@any false
             }
-            isModuleImported(module, targetName)
+            isModuleImported(module, targetModule)
         }
     }
 
@@ -143,7 +183,7 @@ class NestJSModuleService {
         exports = resolve(literal, NestJSModuleProperty.EXPORTS),
     )
 
-    private fun resolve(literal: JSObjectLiteralExpression, property: NestJSModuleProperty): Set<String> {
+    private fun resolve(literal: JSObjectLiteralExpression, property: NestJSModuleProperty): Set<BeanRef> {
         val value = literal.findProperty(property.key)?.value ?: return emptySet()
         return literal.project.service<NestJSBeanService>().resolveArrayElements(value)
     }

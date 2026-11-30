@@ -11,8 +11,25 @@ import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
 import com.intellij.openapi.components.service
 import com.intellij.psi.PsiElement
+import javax.swing.Icon
+import org.jetbrains.annotations.PropertyKey
 
-abstract class NestJSBeanLineMarker(private val bean: NestJSBeanType) : RelatedItemLineMarkerProvider() {
+/**
+ * Gutter icon that navigates from a bean to the modules using it. [nameKey] is what the user sees in
+ * Settings | Editor | General | Gutter Icons, where the marker can be switched off.
+ */
+abstract class NestJSBeanLineMarker(
+    private val bean: NestJSBeanType,
+    @param:PropertyKey(resourceBundle = "messages.NestJSBundle")
+    private val tooltipKey: String,
+    @param:PropertyKey(resourceBundle = "messages.NestJSBundle")
+    private val nameKey: String,
+) : RelatedItemLineMarkerProvider() {
+
+    override fun getName(): String = NestJSBundle.message(nameKey)
+
+    override fun getIcon(): Icon = beanIcon
+
     override fun collectNavigationMarkers(
         element: PsiElement,
         result: MutableCollection<in RelatedItemLineMarkerInfo<*>>
@@ -30,14 +47,8 @@ abstract class NestJSBeanLineMarker(private val bean: NestJSBeanType) : RelatedI
 
         val marker = NavigationGutterIconBuilder.create(beanIcon)
             .setTargets(modules)
-            .setTooltipText(NestJSBundle.message(tooltipKey()))
+            .setTooltipText(NestJSBundle.message(tooltipKey))
             .createLineMarkerInfo(element)
         result.add(marker)
-    }
-
-    private fun tooltipKey(): String = when (bean) {
-        NestJSBeanType.INJECTABLE -> "nestjs.marker.injectable.navigate.to.modules"
-        NestJSBeanType.MODULE -> "nestjs.marker.module.navigate.to.modules"
-        else -> "nestjs.marker.controller.navigate.to.modules"
     }
 }

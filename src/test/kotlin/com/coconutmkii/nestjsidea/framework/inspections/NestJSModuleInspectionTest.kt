@@ -30,4 +30,18 @@ class NestJSModuleInspectionTest : NestJSInspectionsTestBase() {
             "database.module.ts"
         )
     }
+
+    fun `test same named module in another application is not root`() {
+        checkDirectory(
+            "inspections/module/sameNameRoot",
+            "b/app.module.ts"
+        )
+    }
+
+    fun `test bootstrapped module is root`() {
+        checkDirectory(
+            "inspections/module/sameNameRoot",
+            "a/app.module.ts"
+        )
+    }
 }

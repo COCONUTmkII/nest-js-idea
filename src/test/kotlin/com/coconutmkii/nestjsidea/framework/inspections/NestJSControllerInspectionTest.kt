@@ -31,4 +31,11 @@ class NestJSControllerInspectionTest : NestJSInspectionsTestBase() {
         )
     }
 
+    fun testAliasImportInModuleCountsAsProvided() {
+        checkDirectory("inspections/controller/aliasImport", "users.controller.ts")
+    }
+
+    fun testSameNamedControllerInAnotherFileIsNotMasked() {
+        checkDirectory("inspections/controller/sameName", "b/health.controller.ts")
+    }
 }

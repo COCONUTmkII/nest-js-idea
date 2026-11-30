@@ -1,6 +1,12 @@
-import { DynamicModule, Injectable, Module } from '@nestjs/common';
+import {DynamicModule, Injectable, Module} from '@nestjs/common';
 
-@Module({})
+function build(): unknown[] {
+    return [];
+}
+
+@Module({
+    providers: build(),
+})
 export class SessionModule {
     static forRoot(): DynamicModule {
         const providers: any[] = [];
