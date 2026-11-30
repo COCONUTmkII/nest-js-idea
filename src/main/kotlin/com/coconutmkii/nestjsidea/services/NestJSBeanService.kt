@@ -39,11 +39,10 @@ class NestJSBeanService {
             NestJSBeanType.MODULE -> moduleService.isModuleUsedAnywhere(clazz, allModules)
             NestJSBeanType.CONTROLLER -> isRegistered(clazz, allModules) { it.controllers }
             NestJSBeanType.INJECTABLE -> {
+                // The cheap metadata check goes first: the reference search behind isBound runs only for unregistered classes.
+                if (isRegistered(clazz, allModules) { it.providers }) return true
                 val enhancerService = project.service<NestJSEnhancerService>()
-                if (enhancerService.kindOf(clazz) != null || enhancerService.isBound(clazz)) {
-                    return true
-                }
-                isRegistered(clazz, allModules) { it.providers }
+                enhancerService.kindOf(clazz) != null || enhancerService.isBound(clazz)
             }
             NestJSBeanType.RESOLVER -> true
         }

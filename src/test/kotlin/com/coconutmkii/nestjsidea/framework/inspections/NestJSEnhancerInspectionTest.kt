@@ -46,11 +46,21 @@ class NestJSEnhancerInspectionTest : NestJSInspectionsTestBase() {
 
     fun testBoundMiddlewareIsSilent() = checkDirectory("inspections/enhancer/boundMiddleware", "logger.middleware.ts")
 
+    fun testBoundAppGuardWithUseValueIsSilent() = checkDirectory("inspections/enhancer/boundAppGuardUseValue", "jwt.guard.ts")
+
+    fun testPlainApplyCallIsNotABinding() = checkFile("inspections/enhancer/plainApplyIsNotBinding.ts")
+
     fun testGuardSubclassViaExtendsIsSilent() = checkDirectory("inspections/enhancer/extendsGuard", "base.guard.ts")
 
     fun testInjectableDoesNotReportGuard() = checkFile("inspections/enhancer/noConflictGuard.ts")
 
     fun testInjectableStillReportsService() = checkFile("inspections/enhancer/serviceStillReported.ts")
+
+    fun testInjectedServiceIsStillReportedWhenNotProvided() =
+        checkFile("inspections/enhancer/injectedServiceStillReported.ts")
+
+    fun testInjectedGuardIsStillReportedWhenNotApplied() =
+        checkFile("inspections/enhancer/injectedGuardStillReported.ts")
 
     fun testInjectableStillReportsPassportStrategy() = checkFile("inspections/enhancer/passportStillReported.ts")
 

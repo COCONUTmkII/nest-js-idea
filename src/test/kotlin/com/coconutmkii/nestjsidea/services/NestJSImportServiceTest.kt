@@ -90,6 +90,36 @@ class NestJSImportServiceTest : BasePlatformTestCase() {
         assertTrue(file.text, file.text.startsWith("import { UsersService } from \"./users.service\"\n"))
     }
 
+    fun `test name is not appended to a type only import`() {
+        val file = addFile("a.ts", "import type { UsersDto } from './users.service';\n\nexport class A {}\n")
+
+        assertEquals("UsersService", ensure(file))
+
+        assertEquals(
+            "import type { UsersDto } from './users.service';\nimport { UsersService } from './users.service';\n\nexport class A {}\n",
+            file.text,
+        )
+    }
+
+    fun `test name is appended to a regular import of the same module`() {
+        val file = addFile("a.ts", "import { UsersDto } from './users.service';\n\nexport class A {}\n")
+
+        ensure(file)
+
+        assertEquals("import { UsersDto, UsersService } from './users.service';\n\nexport class A {}\n", file.text)
+    }
+
+    fun `test default import named type is not a type only import`() {
+        val file = addFile("a.ts", "import type, { UsersDto } from './users.service';\n\nexport class A {}\n")
+
+        ensure(file)
+
+        assertEquals(
+            "import type, { UsersDto, UsersService } from './users.service';\n\nexport class A {}\n",
+            file.text,
+        )
+    }
+
     fun `test node next resolution adds js extension`() {
         myFixture.addFileToProject("tsconfig.json", """{ "compilerOptions": { "moduleResolution": "NodeNext" } }""")
         val host = addFile("a.ts", "export class A {}\n")

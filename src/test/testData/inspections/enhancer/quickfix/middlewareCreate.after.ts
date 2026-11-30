@@ -10,6 +10,6 @@ export class LoggerMiddleware implements NestMiddleware {
 export class AppModule  implements NestModule {
 
     configure(consumer: MiddlewareConsumer) {
-        consumer.apply(LoggerMiddleware).forRoutes('{*splat}');
+        consumer.apply(LoggerMiddleware).forRoutes('*');
     }
 }

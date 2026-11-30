@@ -1,4 +1,4 @@
-import {Controller, DynamicModule, Module} from '@nestjs/common';
+import { Controller, DynamicModule, Module } from '@nestjs/common';
 
 @Module({controllers: [TestController]})
 export class SessionModule {

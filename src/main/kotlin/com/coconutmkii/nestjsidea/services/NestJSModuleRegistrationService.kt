@@ -40,8 +40,8 @@ class NestJSModuleRegistrationService(private val project: Project) {
     }
 
     fun displayLabel(module: TypeScriptClass): String {
-        val name = module.name ?: return relativePath(module).orEmpty()
-        val path = relativePath(module) ?: return name
+        val name = module.name ?: return relativePath(module)
+        val path = relativePath(module)
         return "$name — $path"
     }
 
@@ -115,8 +115,12 @@ class NestJSModuleRegistrationService(private val project: Project) {
         return null
     }
 
-    private fun canWrite(module: TypeScriptClass, property: NestJSModuleProperty): Boolean =
+    /** Whether [property] of [module] can be edited at all, checked before anything (imports included) is changed. */
+    fun canRegister(module: TypeScriptClass, property: NestJSModuleProperty): Boolean =
         writeTarget(module, property) != null
+
+    private fun canWrite(module: TypeScriptClass, property: NestJSModuleProperty): Boolean =
+        canRegister(module, property)
 
     /**
      * Where [property] of [module] is edited. The static `@Module({...})` metadata has priority: it is used whenever it can
@@ -246,7 +250,7 @@ class NestJSModuleRegistrationService(private val project: Project) {
     private fun trailingComma(element: PsiElement): PsiElement? =
         PsiTreeUtil.skipWhitespacesAndCommentsForward(element)?.takeIf { it.text == "," }
 
-    private fun relativePath(module: TypeScriptClass): String? =
+    private fun relativePath(module: TypeScriptClass): String =
         module.containingFile.virtualFile?.let { projectRelativePath(project, it) } ?: module.containingFile.name
 
     private fun reformat(element: PsiElement) {
@@ -254,6 +258,6 @@ class NestJSModuleRegistrationService(private val project: Project) {
     }
 
     companion object {
-        const val BEAN_PLACEHOLDER = "\${bean}"
+        const val BEAN_PLACEHOLDER = $$"${bean}"
     }
 }

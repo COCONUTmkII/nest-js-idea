@@ -19,8 +19,10 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
+import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
+import com.intellij.psi.impl.source.PsiFileWithStubSupport
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.util.CachedValue
 import com.intellij.psi.util.CachedValueProvider
@@ -160,20 +162,30 @@ class NestJSModuleService {
         targetModule: TypeScriptClass,
         allModules: List<TypeScriptClass>
     ): Boolean {
-        if (targetModule.name == null) return false
-
-        return isRootModule(targetModule) || allModules.any { module ->
+        return targetModule.name != null && (isRootModule(targetModule) || allModules.any { module ->
             if (module.manager.areElementsEquivalent(module, targetModule)) {
                 return@any false
             }
             isModuleImported(module, targetModule)
-        }
+        })
     }
 
     private fun classesWithDecorator(psiFile: PsiFile, decoratorName: String): List<TypeScriptClass> {
         val decoratorService = psiFile.project.service<NestJSDecoratorService>()
-        return PsiTreeUtil.findChildrenOfType(psiFile, TypeScriptClass::class.java)
-            .filter { decoratorService.findNestDecorator(it, decoratorName) != null }
+        return classesIn(psiFile).filter { decoratorService.findNestDecorator(it, decoratorName) != null }
+    }
+
+    /**
+     * Classes of [psiFile] read from its stub tree, so the AST is not loaded just to look for decorated classes.
+     * The AST is walked when the file has no stub tree (it is already loaded). Element type constants such as
+     * `JSStubElementTypes.TYPESCRIPT_CLASS` are not used on purpose: they are not static fields in 2025.3+
+     * (Plugin Verifier: NoSuchFieldError).
+     */
+    private fun classesIn(psiFile: PsiFile): List<TypeScriptClass> {
+        val stubTree = (psiFile as? PsiFileWithStubSupport)?.stubTree
+        val elements: Collection<PsiElement> = stubTree?.plainList?.map { it.psi }
+            ?: PsiTreeUtil.findChildrenOfType(psiFile, TypeScriptClass::class.java)
+        return elements.filterIsInstance<TypeScriptClass>()
     }
 
     private fun metadataOf(literal: JSObjectLiteralExpression): NestJsModuleMetadata = NestJsModuleMetadata(

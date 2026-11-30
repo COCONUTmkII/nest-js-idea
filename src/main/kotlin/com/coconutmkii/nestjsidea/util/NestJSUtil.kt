@@ -134,6 +134,25 @@ private fun rootPackageJson(project: Project): Set<VirtualFile> = project.basePa
     ?.let { setOf(it) }
     .orEmpty()
 
+/**
+ * Major version of `@nestjs/core` declared by the closest `package.json` above [file] that depends on it, or `null`
+ * when there is none or the range has no number in it (`latest`, a tag, a git url).
+ */
+fun nestCoreMajorVersion(file: VirtualFile?): Int? {
+    var dir = file?.takeIf { it.isValid }?.let { if (it.isDirectory) it else it.parent }
+    while (dir != null) {
+        val packageJson = dir.findChild("package.json")
+        if (packageJson != null && !packageJson.isDirectory) {
+            val range = PackageJsonData.getOrCreate(packageJson).allDependencyEntries[NESTJS_CORE_PACKAGE]?.versionRange
+            if (range != null) return FIRST_NUMBER.find(range)?.value?.toIntOrNull()
+        }
+        dir = dir.parent
+    }
+    return null
+}
+
+private val FIRST_NUMBER = Regex("\\d+")
+
 fun getCliParamText(name: String, cliVersion: SemVer): String {
     val toKebabCase = cliVersion.isGreaterOrEqualThan(12, 0, 0)
     val paramText = if (toKebabCase)

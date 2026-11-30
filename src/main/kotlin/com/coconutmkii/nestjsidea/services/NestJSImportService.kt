@@ -130,7 +130,9 @@ class NestJSImportService(private val project: Project) {
 
     private fun appendToExistingImport(host: PsiFile, importedAs: String, specifier: String): String? {
         val declaration = PsiTreeUtil.findChildrenOfType(host, ES6ImportDeclaration::class.java)
-            .lastOrNull { sameSpecifier(fromClause(it), specifier) && it.importSpecifiers.isNotEmpty() }
+            .lastOrNull {
+                sameSpecifier(fromClause(it), specifier) && it.importSpecifiers.isNotEmpty() && !isTypeOnly(it)
+            }
             ?: return null
         val lastSpecifier = declaration.importSpecifiers.lastOrNull() ?: return null
         val manager = PsiDocumentManager.getInstance(project)
@@ -198,6 +200,9 @@ class NestJSImportService(private val project: Project) {
         return end
     }
 
+    /** `import type { X } from '...'`: names added there could not be used as values (decorators, tokens). */
+    private fun isTypeOnly(declaration: ES6ImportDeclaration): Boolean = TYPE_ONLY_IMPORT.containsMatchIn(declaration.text)
+
     private fun sameSpecifier(left: String?, right: String): Boolean =
         left != null && left.removeSuffix(".js") == right.removeSuffix(".js")
 
@@ -214,6 +219,7 @@ class NestJSImportService(private val project: Project) {
 
     private companion object {
         val MODULE_RESOLUTION = Regex(""""moduleResolution"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
+        val TYPE_ONLY_IMPORT = Regex("""^import\s+type(?:\s*[{*]|\s+(?!from\b)[\w$])""")
         val EXPLICIT_EXTENSION_RESOLUTIONS = setOf("node16", "nodenext")
     }
 }

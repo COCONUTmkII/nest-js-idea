@@ -4,12 +4,12 @@ import com.coconutmkii.nestjsidea.framework.model.NestJSBeanType
 import com.coconutmkii.nestjsidea.framework.model.NestJSEnhancerType
 import com.coconutmkii.nestjsidea.framework.model.NestJSProviderProperty
 import com.intellij.lang.javascript.psi.JSCallExpression
+import com.intellij.lang.javascript.psi.JSFunction
 import com.intellij.lang.javascript.psi.JSObjectLiteralExpression
 import com.intellij.lang.javascript.psi.JSParameter
 import com.intellij.lang.javascript.psi.JSProperty
 import com.intellij.lang.javascript.psi.JSReferenceExpression
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptClass
-import com.intellij.lang.javascript.psi.ecma6.TypeScriptFunction
 import com.intellij.lang.javascript.psi.ecmal4.JSClass
 import com.intellij.lang.javascript.psi.util.JSUtils
 import com.intellij.openapi.components.Service
@@ -85,7 +85,6 @@ class NestJSEnhancerService(private val project: Project) {
 
         if (isAppProviderBinding(element)) return true
         if (isExtendsUsage(element, clazz)) return true
-        if (isConstructorParameterType(element, clazz)) return true
         return false
     }
 
@@ -98,7 +97,16 @@ class NestJSEnhancerService(private val project: Project) {
             return true
         }
         val method = call.methodExpression as? JSReferenceExpression ?: return false
-        return method.referenceName in NestJSEnhancerType.BINDING_CALLS
+        val name = method.referenceName ?: return false
+        if (name == NestJSEnhancerType.APPLY_METHOD) return isMiddlewareConsumer(method.qualifier)
+        return name in NestJSEnhancerType.BINDING_CALLS
+    }
+
+    /** `consumer` in `configure(consumer: MiddlewareConsumer)`, so `fn.apply(X)` is not mistaken for a binding. */
+    private fun isMiddlewareConsumer(qualifier: PsiElement?): Boolean {
+        val parameter = (qualifier as? JSReferenceExpression)?.resolve() as? JSParameter ?: return false
+        val function = PsiTreeUtil.getParentOfType(parameter, JSFunction::class.java)
+        return function?.name == "configure" || parameter.text.contains(MIDDLEWARE_CONSUMER)
     }
 
     private fun isInCallArguments(element: PsiElement, call: JSCallExpression): Boolean {
@@ -109,9 +117,7 @@ class NestJSEnhancerService(private val project: Project) {
     private fun isAppProviderBinding(element: PsiElement): Boolean {
         val property = PsiTreeUtil.getParentOfType(element, JSProperty::class.java) ?: return false
         val key = property.name ?: return false
-        if (key != NestJSProviderProperty.USE_CLASS.key && key != NestJSProviderProperty.USE_EXISTING.key) {
-            return false
-        }
+        if (key !in PROVIDER_VALUE_KEYS) return false
         val literal = property.parent as? JSObjectLiteralExpression ?: return false
         val provide = literal.findProperty(NestJSProviderProperty.PROVIDE.key)?.value as? JSReferenceExpression
             ?: return false
@@ -132,14 +138,6 @@ class NestJSEnhancerService(private val project: Project) {
         }
     }
 
-    private fun isConstructorParameterType(element: PsiElement, clazz: TypeScriptClass): Boolean {
-        val parameter = PsiTreeUtil.getParentOfType(element, JSParameter::class.java) ?: return false
-        val function = PsiTreeUtil.getParentOfType(parameter, TypeScriptFunction::class.java) ?: return false
-        if (!function.isConstructor) return false
-        val owner = PsiTreeUtil.getParentOfType(function, TypeScriptClass::class.java) ?: return false
-        return !owner.manager.areElementsEquivalent(owner, clazz)
-    }
-
     private fun heritageTypeNames(clazz: TypeScriptClass, implements: Boolean): List<String> =
         heritageExpressions(clazz, implements).mapNotNull { expression ->
             val text = when (val unwrapped = JSUtils.unparenthesize(expression)) {
@@ -156,8 +154,7 @@ class NestJSEnhancerService(private val project: Project) {
     }
 
     private fun resolveClass(reference: JSReferenceExpression): TypeScriptClass? {
-        val resolved = reference.resolve()
-        return when (resolved) {
+        return when (val resolved = reference.resolve()) {
             is TypeScriptClass -> resolved
             is JSClass -> null
             else -> resolved?.let { PsiTreeUtil.getParentOfType(it, TypeScriptClass::class.java) }
@@ -178,6 +175,16 @@ class NestJSEnhancerService(private val project: Project) {
     }
 
     companion object {
+        private const val MIDDLEWARE_CONSUMER = "MiddlewareConsumer"
+
+        /** `{ provide: APP_GUARD, useClass: X }`, `useExisting: X`, `useValue: new X()`, `useFactory: () => new X()` */
+        private val PROVIDER_VALUE_KEYS = setOf(
+            NestJSProviderProperty.USE_CLASS.key,
+            NestJSProviderProperty.USE_EXISTING.key,
+            "useValue",
+            "useFactory",
+        )
+
         private val PARAMETER_BINDING_DECORATORS = setOf(
             "Param", "Body", "Query", "Headers", "HostParam", "UploadedFile", "UploadedFiles",
         )

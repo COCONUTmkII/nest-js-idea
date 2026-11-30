@@ -22,6 +22,8 @@
   can be undone in all changed files at once
 - Added imports respect the file's quotes and semicolons, are placed below license headers, avoid name clashes
   and use the `.js` suffix with `node16` / `nodenext` module resolution
+- The plugin requires IntelliJ-based IDEs 2024.2 or newer (previously 2024.1) and is built with JDK 21
+
 ### Fixed
 - Wrong inspection name for injectables and missing inspection descriptions
 - Warning stayed after the quick fix for `DynamicModule` objects returned through a variable

@@ -5,6 +5,7 @@ import com.coconutmkii.nestjsidea.framework.model.NestJSModuleProperty
 import com.coconutmkii.nestjsidea.framework.model.NestJSRegistrationChoice
 import com.coconutmkii.nestjsidea.util.NESTJS_COMMON_PACKAGE
 import com.coconutmkii.nestjsidea.util.NESTJS_CORE_PACKAGE
+import com.coconutmkii.nestjsidea.util.nestCoreMajorVersion
 import com.coconutmkii.nestjsidea.util.projectRelativePath
 import com.intellij.lang.javascript.psi.JSCallExpression
 import com.intellij.lang.javascript.psi.JSExpression
@@ -20,11 +21,14 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiParserFacade
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.PsiTreeUtil.getStubChildrenOfTypeAsList
+
+private const val WILDCARD_SPLAT_SINCE_MAJOR = 11
 
 @Service(Service.Level.PROJECT)
 class NestJSEnhancerBindingService(private val project: Project) {
@@ -67,14 +71,17 @@ class NestJSEnhancerBindingService(private val project: Project) {
 
     fun registerGlobally(bean: TypeScriptClass, module: TypeScriptClass, type: NestJSEnhancerType) {
         val token = type.appToken ?: return
-        val modulePointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(module)
         val beanName = bean.name ?: return
+        val registrationService = project.service<NestJSModuleRegistrationService>()
+        // Nothing may be written to the module (not even the import) when the provider cannot be added afterwards.
+        if (!registrationService.canRegister(module, NestJSModuleProperty.PROVIDERS)) return
+        val modulePointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(module)
         project.service<NestJSImportService>().ensureNamedImport(module.containingFile, token, NESTJS_CORE_PACKAGE)
         val freshModule = modulePointer.element ?: return
-        project.service<NestJSModuleRegistrationService>().registerProviderObject(
+        registrationService.registerProviderObject(
             bean,
             freshModule,
-            "{ provide: $token, useClass: \${bean} }",
+            $$"{ provide: $$token, useClass: ${bean} }",
         ) { expression ->
             val literal = JSUtils.unparenthesize(expression) as? JSObjectLiteralExpression ?: return@registerProviderObject false
             val provide = (literal.findProperty("provide")?.value as? JSReferenceExpression)?.referenceName
@@ -88,8 +95,9 @@ class NestJSEnhancerBindingService(private val project: Project) {
         val controllerPointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(controller)
         val host = controller.containingFile
         val importService = project.service<NestJSImportService>()
-        importService.ensureNamedImport(host, decoratorName, NESTJS_COMMON_PACKAGE)
+        // The import of the bean can fail, so it goes first: no stray `UseGuards` import is left behind.
         val localName = importService.ensureImport(host, bean) ?: return
+        importService.ensureNamedImport(host, decoratorName, NESTJS_COMMON_PACKAGE)
         val freshController = controllerPointer.element ?: return
         val existing = findDecoratorByName(freshController, decoratorName)
         if (existing != null) {
@@ -103,17 +111,25 @@ class NestJSEnhancerBindingService(private val project: Project) {
         val modulePointer = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(module)
         val host = module.containingFile
         val importService = project.service<NestJSImportService>()
+        val localName = importService.ensureImport(host, bean) ?: return
         importService.ensureNamedImport(host, "NestModule", NESTJS_COMMON_PACKAGE)
         importService.ensureNamedImport(host, "MiddlewareConsumer", NESTJS_COMMON_PACKAGE)
-        val localName = importService.ensureImport(host, bean) ?: return
         var freshModule = modulePointer.element ?: return
-        freshModule = ensureImplementsNestModule(freshModule) ?: return
+        freshModule = ensureImplementsNestModule(freshModule)
+        val routes = routesPath(host)
         val configure = findConfigureMethod(freshModule)
         if (configure != null) {
-            appendApplyStatement(configure, localName)
+            appendApplyStatement(configure, localName, routes)
         } else {
-            addConfigureMethod(freshModule, localName)
+            addConfigureMethod(freshModule, localName, routes)
         }
+    }
+
+    /** `'{*splat}'` is the wildcard of path-to-regexp v8 (Nest 11+), older versions only know `'*'`. */
+    private fun routesPath(file: PsiFile): String {
+        val source = file.originalFile.virtualFile ?: file.virtualFile
+        val major = nestCoreMajorVersion(source)
+        return if (major != null && major >= WILDCARD_SPLAT_SINCE_MAJOR) "'{*splat}'" else "'*'"
     }
 
     fun addInjectableDecorator(clazz: TypeScriptClass) {
@@ -186,7 +202,7 @@ class NestJSEnhancerBindingService(private val project: Project) {
         return PsiTreeUtil.findChildOfType(tree.psi, ES6Decorator::class.java)
     }
 
-    private fun ensureImplementsNestModule(module: TypeScriptClass): TypeScriptClass? {
+    private fun ensureImplementsNestModule(module: TypeScriptClass): TypeScriptClass {
         if (heritageNames(module).any { it == "NestModule" }) return module
         val implementsList = module.implementsList
         if (implementsList != null) {
@@ -224,11 +240,15 @@ class NestJSEnhancerBindingService(private val project: Project) {
         val name = module.nameIdentifier ?: return null
         val text = module.containingFile.text
         var i = name.textRange.endOffset
+        // `{` inside `<...>` belongs to a type argument (`class A<T extends { x: number }>`, `extends Base<{ a: 1 }>`).
+        var angleDepth = 0
         while (i < module.textRange.endOffset && i < text.length) {
-            when (text[i]) {
-                '{' -> return i
-                else -> i++
+            when {
+                text[i] == '<' -> angleDepth++
+                text[i] == '>' && angleDepth > 0 && text.getOrNull(i - 1) != '=' -> angleDepth--
+                text[i] == '{' && angleDepth == 0 -> return i
             }
+            i++
         }
         return null
     }
@@ -236,10 +256,10 @@ class NestJSEnhancerBindingService(private val project: Project) {
     private fun findConfigureMethod(module: TypeScriptClass): JSFunction? =
         module.functions.firstOrNull { it.name == "configure" }
 
-    private fun appendApplyStatement(configure: JSFunction, localName: String) {
+    private fun appendApplyStatement(configure: JSFunction, localName: String, routes: String) {
         val body = configure.block ?: return
         val consumerName = configure.parameterList?.parameters?.firstOrNull()?.name ?: "consumer"
-        val statementText = "$consumerName.apply($localName).forRoutes('{*splat}');"
+        val statementText = "$consumerName.apply($localName).forRoutes($routes);"
         val statement = JSChangeUtil.createStatementPsiFromTextWithContext(
             statementText,
             body,
@@ -249,10 +269,10 @@ class NestJSEnhancerBindingService(private val project: Project) {
         reformat(body)
     }
 
-    private fun addConfigureMethod(module: TypeScriptClass, localName: String) {
+    private fun addConfigureMethod(module: TypeScriptClass, localName: String, routes: String) {
         val methodText = """
     configure(consumer: MiddlewareConsumer) {
-        consumer.apply($localName).forRoutes('{*splat}');
+        consumer.apply($localName).forRoutes($routes);
     }
 """.trimEnd()
         val document = com.intellij.psi.PsiDocumentManager.getInstance(project).getDocument(module.containingFile)
@@ -268,7 +288,7 @@ class NestJSEnhancerBindingService(private val project: Project) {
 
     private fun heritageNames(clazz: TypeScriptClass): List<String> {
         val list = clazz.implementsList ?: return emptyList()
-        return list.referenceTexts.map { it.substringBefore('<').trim() }
+        return list.expressions.map { it.text.substringBefore('<').trim() }
     }
 
     private fun referenceName(expression: JSExpression): String? =
